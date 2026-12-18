@@ -124,6 +124,27 @@ class LimeExplainerTests(unittest.TestCase):
         self.assertEqual(loaded["target_class"], 2)
         self.assertTrue(Path(saved["overlay_path"]).exists())
 
+    def test_memory_limited_lime_and_weighted_ridge(self):
+        from sklearn.linear_model import Ridge
+
+        rng = np.random.default_rng(7)
+        features = rng.integers(0, 2, size=(40, 8)).astype(np.float64)
+        targets = rng.random(40)
+        weights = rng.uniform(0.1, 1.0, size=40)
+        coef, intercept = lime_explainer._weighted_ridge(features, targets, weights)
+        reference = Ridge(alpha=1.0).fit(features, targets, sample_weight=weights)
+        np.testing.assert_allclose(coef, reference.coef_, atol=1e-10)
+        self.assertAlmostEqual(intercept, reference.intercept_, places=10)
+
+        with patch.object(lime_explainer, "_slic_superpixels", side_effect=AssertionError("SLIC must not load")):
+            result = lime_explainer.explain_image_lime(
+                str(self.image), self.predict_fn, target_class=2, n_samples=40,
+                n_segments=25, batch_size=1, use_grid=True,
+            )
+        self.assertEqual(result["segmentation"], "regular grid")
+        self.assertEqual(result["n_segments"], 25)
+        self.assertTrue(np.isfinite(result["fidelity_r2"]))
+
     def test_stability_diagnostic_runs(self):
         stats = explainability_evaluation.lime_stability(
             str(self.image), self.predict_fn, target_class=2, seeds=(0, 1), n_samples=40, n_segments=16

@@ -35,19 +35,38 @@ def _slic_superpixels(image_rgb_uint8: np.ndarray, n_segments: int = 40, compact
             channel_axis=-1,
         ).astype(np.int32)
     except Exception:
-        # Fallback: regular grid (still used as interpretable features for LIME).
-        h, w = image_rgb_uint8.shape[:2]
-        rows = max(int(np.sqrt(n_segments * h / w)), 1)
-        cols = max(int(np.sqrt(n_segments * w / h)), 1)
-        labels = np.zeros((h, w), dtype=np.int32)
-        seg = 0
-        for r in range(rows):
-            for c in range(cols):
-                y0, y1 = r * h // rows, (r + 1) * h // rows
-                x0, x1 = c * w // cols, (c + 1) * w // cols
-                labels[y0:y1, x0:x1] = seg
-                seg += 1
-        return labels
+        return _grid_superpixels(image_rgb_uint8, n_segments)
+
+
+def _grid_superpixels(image_rgb_uint8: np.ndarray, n_segments: int) -> np.ndarray:
+    """Regular spatial regions for perturbations on memory-limited servers."""
+    h, w = image_rgb_uint8.shape[:2]
+    rows = max(int(np.sqrt(n_segments * h / w)), 1)
+    cols = max(int(np.sqrt(n_segments * w / h)), 1)
+    labels = np.zeros((h, w), dtype=np.int32)
+    seg = 0
+    for r in range(rows):
+        for c in range(cols):
+            y0, y1 = r * h // rows, (r + 1) * h // rows
+            x0, x1 = c * w // cols, (c + 1) * w // cols
+            labels[y0:y1, x0:x1] = seg
+            seg += 1
+    return labels
+
+
+def _weighted_ridge(features, targets, weights):
+    """Fit Ridge(alpha=1) with an unpenalized intercept using a small linear solve."""
+    features = np.asarray(features, dtype=np.float64)
+    targets = np.asarray(targets, dtype=np.float64)
+    feature_mean = np.average(features, axis=0, weights=weights)
+    target_mean = np.average(targets, weights=weights)
+    centered = features - feature_mean
+    weighted = centered * weights[:, None]
+    coefficient = np.linalg.solve(
+        centered.T @ weighted + np.eye(features.shape[1]),
+        weighted.T @ (targets - target_mean),
+    )
+    return coefficient, float(target_mean - feature_mean @ coefficient)
 
 
 def _to_model_batch(images_rgb_uint8: np.ndarray) -> np.ndarray:
@@ -77,6 +96,7 @@ def explain_image_lime(
     image_size: int = 224,
     hide_color: Optional[np.ndarray] = None,
     top_k: int = 8,
+    use_grid: bool = False,
 ) -> dict:
     """Run genuine LIME for ``target_class`` on a retinal image.
 
@@ -93,7 +113,8 @@ def explain_image_lime(
         raise ValueError("LIME requires at least two samples/segments and a positive batch size/top_k")
     started = time.perf_counter()
     rgb = _prepare_display_image(image_path, image_size)
-    labels = _slic_superpixels(rgb, n_segments=n_segments)
+    labels = (_grid_superpixels(rgb, n_segments) if use_grid else
+              _slic_superpixels(rgb, n_segments=n_segments))
     segment_ids = np.unique(labels)
     n_features = int(len(segment_ids))
     if n_features < 2:
@@ -140,13 +161,8 @@ def explain_image_lime(
     kernel_width = 0.25
     weights = np.sqrt(np.exp(-(distances ** 2) / (kernel_width ** 2)))
 
-    from sklearn.linear_model import Ridge
-
-    model = Ridge(alpha=1.0, random_state=seed)
-    model.fit(presence, probabilities, sample_weight=weights)
-    coef = np.asarray(model.coef_, dtype=np.float64)
-    intercept = float(model.intercept_)
-    pred_local = model.predict(presence)
+    coef, intercept = _weighted_ridge(presence, probabilities, weights)
+    pred_local = presence @ coef + intercept
     ss_res = float(np.sum(weights * (probabilities - pred_local) ** 2))
     ss_tot = float(np.sum(weights * (probabilities - np.average(probabilities, weights=weights)) ** 2))
     fidelity_r2 = float(1.0 - ss_res / ss_tot) if ss_tot > 1e-12 else 0.0
@@ -201,6 +217,7 @@ def explain_image_lime(
         "target_class": int(target_class),
         "n_samples": int(n_samples),
         "n_segments": n_features,
+        "segmentation": "regular grid" if use_grid else "SLIC or grid",
         "batch_size": int(batch_size),
         "seed": int(seed),
         "image_size": int(image_size),

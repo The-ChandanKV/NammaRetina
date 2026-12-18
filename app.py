@@ -930,6 +930,7 @@ def xai_explain(report_id: int):
         xai=xai,
         lime=lime_cached,
         lime_url=lime_url,
+        lime_samples=64 if os.getenv("RENDER") else 160,
         dr_classes=config.DR_CLASSES,
     )
 
@@ -950,15 +951,17 @@ def generate_lime(report_id: int):
         flash("Original image not found — LIME requires the source image.", "warning")
         return redirect(url_for("xai_explain", report_id=report_id))
     try:
-        n_samples = int(request.form.get("n_samples") or 160)
-        n_samples = max(40, min(n_samples, 400))
+        memory_limited = bool(os.getenv("RENDER"))
+        n_samples = int(request.form.get("n_samples") or (64 if memory_limited else 160))
+        n_samples = max(40, min(n_samples, 64 if memory_limited else 400))
         result = explain_with_loaded_model(
             abs_image,
             target_class=int(report["severity"]),
             n_samples=n_samples,
-            n_segments=36,
-            batch_size=1 if os.getenv("RENDER") else 16,
+            n_segments=25 if memory_limited else 36,
+            batch_size=1 if memory_limited else 16,
             seed=42,
+            use_grid=memory_limited,
         )
         save_lime_artifact(result, REPORT_DIR, report_id)
         flash("LIME explanation generated for the predicted class.", "success")

@@ -214,6 +214,7 @@
       {% if lime %}
       <p class="note" style="margin-top:.45rem">
         Surrogate fidelity R²={{ lime.fidelity_r2 }} · {{ lime.n_samples }} perturbations ·
+        {% if lime.segmentation %}{{ lime.segmentation }} regions ·{% endif %}
         teal = positive contribution, red = negative. {{ lime.disclaimer }}
       </p>
       {% endif %}
@@ -222,7 +223,7 @@
         <p class="note" style="margin:0 0 .75rem">Genuine LIME is generated on demand (batched model inference). It is not run on every page load.</p>
         <form method="POST" action="{{ url_for('generate_lime', report_id=report.report_id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="n_samples" value="160">
+          <input type="hidden" name="n_samples" value="{{ lime_samples }}">
           <button class="btn btn-primary" type="submit">Generate LIME for {{ severity_label }}</button>
         </form>
       </div>

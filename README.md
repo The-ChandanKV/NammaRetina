@@ -288,7 +288,7 @@ Bootstrap 95% CIs are image-level by default, or patient-level when `patient_ids
 
 ### Computational notes
 
-LIME uses batched inference (`n_samples` default 160 in the UI, configurable). Prefer on-demand generation on Render CPU instances. Classification and Grad-CAM continue if LIME fails.
+LIME runs on demand. Local execution defaults to 160 perturbations with batched inference. On Render, the UI uses 64 perturbations of 25 regular-grid regions, scored one image at a time to limit memory use. Both modes fit a weighted Ridge surrogate and report its local fidelity.
 
 ---
 

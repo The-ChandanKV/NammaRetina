@@ -16,7 +16,6 @@ from typing import Callable, Optional
 
 import cv2
 import numpy as np
-from sklearn.linear_model import Ridge
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +140,8 @@ def explain_image_lime(
     kernel_width = 0.25
     weights = np.sqrt(np.exp(-(distances ** 2) / (kernel_width ** 2)))
 
+    from sklearn.linear_model import Ridge
+
     model = Ridge(alpha=1.0, random_state=seed)
     model.fit(presence, probabilities, sample_weight=weights)
     coef = np.asarray(model.coef_, dtype=np.float64)
@@ -225,16 +226,17 @@ def explain_with_loaded_model(
     **kwargs,
 ) -> dict:
     """Convenience wrapper using the singleton EfficientNetB0 classifier."""
-    from model_loader import load_model
+    from model_loader import inference_lock, load_model
 
     model = load_model()
     if model is None:
         raise RuntimeError("Trained model is unavailable for LIME explanations")
 
     def predict_fn(batch: np.ndarray) -> np.ndarray:
-        return np.asarray(model.predict(batch, verbose=0))
+        return np.asarray(model(batch, training=False))
 
-    return explain_image_lime(image_path, predict_fn, target_class, **kwargs)
+    with inference_lock:
+        return explain_image_lime(image_path, predict_fn, target_class, **kwargs)
 
 
 def save_lime_artifact(result: dict, output_dir: str | Path, report_id: int) -> dict:

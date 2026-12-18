@@ -208,11 +208,12 @@ def simulation_filename_for_image(image_path: str | None) -> str | None:
     return sim_filename
 
 
-def ensure_simulation_for_report(report: dict, progression_rows: list | None) -> str | None:
+def ensure_simulation_for_report(report: dict, progression_rows: list | None,
+                                 *, regenerate_missing_attention: bool = False) -> str | None:
     """Return a /files/simulations/... URL only when a real simulation image exists.
 
-    Regenerates from the retinal scan + Grad-CAM when the artifact is missing,
-    then persists it to local disk and Supabase Storage when possible.
+    Rebuilds from stored scalar attention. Classifier inference is explicitly
+    opt-in so viewing/exporting a historical report cannot exhaust web memory.
     """
     image_path = report.get("image_path")
     heatmap_path = report.get("heatmap_path")
@@ -246,6 +247,8 @@ def ensure_simulation_for_report(report: dict, progression_rows: list | None) ->
     attention_storage = str(attention_path_for_heatmap(heatmap_path))
     attention_local = resolve_artifact(attention_storage, HEATMAP_DIR)
     if not attention_local:
+        if not regenerate_missing_attention:
+            return None
         try:
             # Legacy RGB overlays do not contain recoverable scalar attention.
             # Recompute a genuine map with the loaded classifier before simulating.
@@ -954,7 +957,7 @@ def generate_lime(report_id: int):
             target_class=int(report["severity"]),
             n_samples=n_samples,
             n_segments=36,
-            batch_size=16,
+            batch_size=1 if os.getenv("RENDER") else 16,
             seed=42,
         )
         save_lime_artifact(result, REPORT_DIR, report_id)

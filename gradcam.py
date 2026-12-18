@@ -146,7 +146,7 @@ def _compute_gradcam(
     import tensorflow as tf
 
     # Preprocess the image
-    from model_loader import preprocess_image
+    from model_loader import inference_lock, preprocess_image
     img_array = preprocess_image(image_path)
 
     # Locate the target conv layer, searching nested sub-models as a fallback.
@@ -156,17 +156,18 @@ def _compute_gradcam(
             f"Grad-CAM layer '{layer_name}' not found in model (including nested sub-models)."
         )
 
-    # Build a sub-model that outputs the conv layer activations AND the predictions
-    grad_model = tf.keras.Model(
-        inputs=model.input,
-        outputs=[conv_layer.output, model.output],
-    )
-
-    with tf.GradientTape() as tape:
-        conv_outputs, predictions = grad_model(img_array)
-        loss = predictions[:, predicted_class]
-
-    grads = tape.gradient(loss, conv_outputs)
+    # Only the layers after the target feature map are needed for its gradient.
+    # Recording the whole EfficientNet backbone retains every intermediate
+    # activation and can exhaust memory on CPU-only web instances.
+    with inference_lock:
+        feature_model = tf.keras.Model(inputs=model.input, outputs=conv_layer.output)
+        classifier_head = tf.keras.Model(inputs=conv_layer.output, outputs=model.output)
+        conv_outputs = feature_model(img_array, training=False)
+        with tf.GradientTape(watch_accessed_variables=False) as tape:
+            tape.watch(conv_outputs)
+            predictions = classifier_head(conv_outputs, training=False)
+            loss = predictions[:, predicted_class]
+        grads = tape.gradient(loss, conv_outputs)
 
     # Global average pooling of gradients
     weights = tf.reduce_mean(grads, axis=(1, 2))

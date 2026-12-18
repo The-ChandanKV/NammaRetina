@@ -15,20 +15,6 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from sklearn.metrics import (
-    accuracy_score,
-    average_precision_score,
-    balanced_accuracy_score,
-    brier_score_loss,
-    classification_report,
-    cohen_kappa_score,
-    confusion_matrix,
-    f1_score,
-    precision_recall_fscore_support,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-)
 
 CLASS_NAMES = ["No DR", "Mild", "Moderate", "Severe", "Proliferative DR"]
 DEFAULT_OUTPUT_ROOT = Path(__file__).resolve().parent / "evaluation_runs"
@@ -162,6 +148,13 @@ def evaluate_predictions(
     seed: int = 42,
 ) -> dict:
     """Compute five-class, referable-DR, severe-DR, and calibration metrics."""
+    from sklearn.metrics import (
+        accuracy_score, average_precision_score, balanced_accuracy_score,
+        brier_score_loss, classification_report, cohen_kappa_score,
+        confusion_matrix, f1_score, precision_recall_fscore_support,
+        precision_score, recall_score, roc_auc_score,
+    )
+
     labels = np.asarray(y_true, dtype=np.float64)
     if labels.ndim != 1 or not len(labels) or not np.isfinite(labels).all() or not np.equal(labels, np.floor(labels)).all():
         raise ValueError("y_true must be a nonempty vector of integer grades")

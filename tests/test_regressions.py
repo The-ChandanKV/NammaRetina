@@ -233,14 +233,16 @@ class RegressionTests(unittest.TestCase):
         regenerate = self.patch(web, "generate_gradcam", side_effect=regenerate)
         self.patch(web, "upload_file")
         with web.app.test_request_context():
-            url = web.ensure_simulation_for_report(self.report, [{"status": "Initial"}])
+            self.assertIsNone(web.ensure_simulation_for_report(self.report, [{"status": "Initial"}]))
+            regenerate.assert_not_called()
+            url = web.ensure_simulation_for_report(self.report, [{"status": "Initial"}], regenerate_missing_attention=True)
         self.assertIn("scan_simulation_v2.png", url)
         self.assertTrue((web.SIMULATION_DIR / "scan_simulation_v2.png").is_file())
         regenerate.assert_called_once()
         (web.SIMULATION_DIR / "scan_simulation_v2.png").unlink()
         regenerate.side_effect = RuntimeError("Attention computation unavailable")
         with web.app.test_request_context():
-            self.assertIsNone(web.ensure_simulation_for_report(self.report, [{"status": "Initial"}]))
+            self.assertIsNone(web.ensure_simulation_for_report(self.report, [{"status": "Initial"}], regenerate_missing_attention=True))
 
     def test_oversized_decoded_image_is_rejected_before_inference(self):
         self.login()

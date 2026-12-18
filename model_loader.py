@@ -27,6 +27,7 @@ _model = None
 _model_available = None
 _model_sha256 = None
 _load_lock = threading.RLock()
+inference_lock = threading.RLock()
 _last_failure = 0.0
 RETRY_DELAY_SECONDS = 30
 
@@ -204,7 +205,8 @@ def predict_severity(image_path: str) -> dict:
 
     if model is not None:
         img = preprocess_image(image_path)
-        predictions = model.predict(img, verbose=0)
+        with inference_lock:
+            predictions = model(img, training=False)
         predictions = np.asarray(predictions)
         if predictions.shape != (1, NUM_CLASSES) or not np.all(np.isfinite(predictions)):
             raise ValueError("The model returned an invalid classification output.")

@@ -3,11 +3,6 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
 from database import DB_PATH, add_progression_record, get_patient, get_reports_for_patient
 
 
@@ -80,6 +75,11 @@ def track_progression(patient_id: int, current_severity: int, visit_date: str | 
 
 def plot_progression(patient_id: int, db_path=DB_PATH) -> str:
     """Save a severity-over-time graph for the patient to the reports directory."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     if get_patient(patient_id, db_path=db_path) is None:
         raise ValueError(f"Patient {patient_id} does not exist.")
 

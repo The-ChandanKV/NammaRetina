@@ -143,11 +143,16 @@ def _compute_gradcam(
 
     Returns a float32 array of shape (H, W) with values in [0, 1].
     """
-    import tensorflow as tf
-
     # Preprocess the image
     from model_loader import inference_lock, preprocess_image
     img_array = preprocess_image(image_path)
+
+    from lite_model import LiteModel
+    if isinstance(model, LiteModel):
+        with inference_lock:
+            return model.attention(img_array, predicted_class, layer_name)
+
+    import tensorflow as tf
 
     # Locate the target conv layer, searching nested sub-models as a fallback.
     conv_layer = _find_conv_layer(model, layer_name)

@@ -116,6 +116,38 @@ class EvaluationAuditTests(unittest.TestCase):
 
 
 class ExplanationAuditTests(unittest.TestCase):
+    def test_lite_attention_matches_numerical_gradient(self):
+        from lite_model import class_attention
+
+        rng = np.random.default_rng(18)
+        features = rng.normal(size=(1, 2, 2, 3))
+        head = {
+            "bn_scale": rng.uniform(.5, 1.5, 3), "bn_offset": rng.normal(size=3),
+            "dense_kernel": rng.normal(size=(3, 4)), "dense_bias": np.ones(4),
+            "output_kernel": rng.normal(size=(4, 5)),
+        }
+
+        def predict(x):
+            z = x * head["bn_scale"] + head["bn_offset"]
+            pooled = (z / (1 + np.exp(-z))).mean(axis=(1, 2))
+            logits = np.maximum(pooled @ head["dense_kernel"] + head["dense_bias"], 0) @ head["output_kernel"]
+            exp = np.exp(logits - logits.max(axis=1, keepdims=True))
+            return exp / exp.sum(axis=1, keepdims=True)
+
+        for target in range(5):
+            gradient = np.zeros_like(features)
+            for index in np.ndindex(features.shape):
+                plus, minus = features.copy(), features.copy()
+                plus[index] += 1e-5
+                minus[index] -= 1e-5
+                gradient[index] = (predict(plus)[0, target] - predict(minus)[0, target]) / 2e-5
+            weights = gradient.mean(axis=(1, 2))
+            expected = np.maximum((weights[:, None, None, :] * features).sum(axis=-1), 0)
+            if expected.max() > 0:
+                expected /= expected.max()
+            np.testing.assert_allclose(class_attention(features, predict(features), target, head),
+                                       expected, atol=3e-4)
+
     def test_gradcam_is_projected_into_crop_in_original_coordinates(self):
         original = np.zeros((160, 300, 3), np.uint8)
         original[30:130, 100:200] = 100

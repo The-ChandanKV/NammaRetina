@@ -1,0 +1,83 @@
+"""Convert the checksum-verified Keras model and validate LiteRT inference at build time."""
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+import numpy as np
+import tensorflow as tf
+
+import config
+from lite_model import LiteModel, class_attention
+from model_loader import ensure_model_file, file_sha256
+
+
+def export(output):
+    source = ensure_model_file()
+    model = tf.keras.models.load_model(str(source), compile=False)
+    if model.input_shape != (None, 224, 224, 3) or model.output_shape != (None, 5):
+        raise ValueError("The model does not match the retinal classifier contract")
+    conv = model.get_layer(config.GRADCAM_LAYER_NAME)
+    bn = model.get_layer("top_bn")
+    activation = model.get_layer("top_activation")
+    classifier = model.get_layer("dr_classifier")
+    dense, dropout, output_layer = classifier.layers
+    if (activation.get_config()["activation"] not in {"silu", "swish"}
+            or dense.get_config()["activation"] != "relu"
+            or output_layer.get_config()["activation"] != "softmax"
+            or dropout.__class__.__name__ != "Dropout"):
+        raise ValueError("The model has an unsupported Grad-CAM classifier head")
+
+    gamma, beta, mean, variance = bn.get_weights()
+    scale = gamma / np.sqrt(variance + bn.epsilon)
+    kernel, bias = dense.get_weights()
+    output_kernel, _ = output_layer.get_weights()
+    head = {"bn_scale": scale, "bn_offset": beta - mean * scale,
+            "dense_kernel": kernel, "dense_bias": bias, "output_kernel": output_kernel}
+
+    combined = tf.keras.Model(model.input, {"probabilities": model.output,
+                                          "feature_maps": conv.output})
+
+    @tf.function(input_signature=[tf.TensorSpec((1, 224, 224, 3), tf.float32, name="image")])
+    def serve(image):
+        return combined(image, training=False)
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as saved:
+        tf.saved_model.save(combined, saved, signatures={"serving_default": serve})
+        converter = tf.lite.TFLiteConverter.from_saved_model(saved)
+        converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS]
+        output.write_bytes(converter.convert())
+
+    np.savez(output.with_suffix(".npz"), **head)
+    manifest = {"source_sha256": file_sha256(source), "model_sha256": file_sha256(output),
+                "head_sha256": file_sha256(output.with_suffix(".npz")),
+                "gradcam_layer": config.GRADCAM_LAYER_NAME}
+    output.with_suffix(".json").write_text(json.dumps(manifest), encoding="utf-8")
+    lite = LiteModel(output, config.MODEL_SHA256)
+    feature_model = tf.keras.Model(model.input, conv.output)
+    classifier_head = tf.keras.Model(conv.output, model.output)
+    rng = np.random.default_rng(42)
+    sample = rng.uniform(-1, 1, size=(1, 224, 224, 3)).astype(np.float32)
+    reference = np.asarray(model(sample, training=False))
+    np.testing.assert_allclose(lite(sample), reference, rtol=1e-3, atol=1e-4)
+    features = feature_model(sample, training=False)
+    for target in range(5):
+        with tf.GradientTape(watch_accessed_variables=False) as tape:
+            tape.watch(features)
+            probabilities = classifier_head(features, training=False)
+            score = probabilities[:, target]
+        gradients = tape.gradient(score, features)
+        weights = tf.reduce_mean(gradients, axis=(1, 2))
+        cam = tf.nn.relu(tf.reduce_sum(weights[:, None, None, :] * features, axis=-1))
+        cam = tf.math.divide_no_nan(cam, tf.reduce_max(cam, axis=(1, 2), keepdims=True)).numpy()
+        np.testing.assert_allclose(class_attention(features, probabilities, target, head), cam,
+                                   rtol=1e-3, atol=1e-4)
+        np.testing.assert_allclose(lite.attention(sample, target, config.GRADCAM_LAYER_NAME), cam[0],
+                                   rtol=0.03, atol=0.025)
+    print("Verified LiteRT probabilities and all five Grad-CAM classes against the original model.", flush=True)
+
+
+if __name__ == "__main__":
+    export(Path(sys.argv[1]))

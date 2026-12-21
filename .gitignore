@@ -20,6 +20,7 @@ venv/
 # Model files (large)
 models/*.keras
 models/*.h5
+model-artifacts/
 
 # Database
 *.db

@@ -255,6 +255,15 @@ Render deploys the GitHub `main` branch. `/health` exposes the running Render co
 model is available; responses include `X-App-Revision`. The endpoint returns HTTP 503 when the database or model is unavailable, and HTTP 200 only when
 both are available. It does not validate model quality. Set `MODEL_URL` or provide model weights to enable analysis.
 
+The free Render Docker deployment converts the checksum-verified Keras model to a
+float32 LiteRT artifact during the build. The conversion checks classifier scores and
+Grad-CAM for all five target classes against the original model. `MODEL_URL` must
+be publicly downloadable and `MODEL_SHA256` must identify the source weights.
+The deployed web process uses the lightweight interpreter and verifies the converted
+artifacts against the source digest. Local Python execution can still use the original
+Keras model. The extracted Grad-CAM head supports the current EfficientNetB0 model;
+incompatible head architectures fail the build until their explanation path is validated.
+
 
 ## Progression analysis, LIME, and evaluation
 

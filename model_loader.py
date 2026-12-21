@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 import numpy as np
 
-from config import MODEL_PATH, MODEL_URL, MODEL_SHA256, IMG_SIZE, NUM_CLASSES, DR_CLASSES
+from config import MODEL_PATH, MODEL_URL, MODEL_SHA256, MODEL_LITE_PATH, IMG_SIZE, NUM_CLASSES, DR_CLASSES
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +114,21 @@ def _load_model_once():
     global _model, _model_available, _model_sha256
 
     if _model_available is not None:
+        return _model
+
+    if MODEL_LITE_PATH:
+        try:
+            from lite_model import LiteModel
+
+            _model = LiteModel(MODEL_LITE_PATH, MODEL_SHA256)
+            _model_sha256 = _model.source_sha256
+            _model_available = True
+            logger.info("Verified LiteRT retinal model loaded successfully")
+        except Exception as exc:
+            logger.error("LiteRT model unavailable: %s", exc)
+            _model = None
+            _model_sha256 = None
+            _model_available = False
         return _model
 
     try:

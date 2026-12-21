@@ -34,7 +34,7 @@ class LiteModel:
     """Single-image LiteRT interpreter sharing the original model's class contract."""
 
     def __init__(self, model_path, expected_sha256):
-        from ai_edge_litert.interpreter import Interpreter
+        from ai_edge_litert.interpreter import Interpreter, OpResolverType
         from model_loader import file_sha256
 
         path = Path(model_path)
@@ -50,9 +50,23 @@ class LiteModel:
         self.output_shape = (None, 5)
         with np.load(head_path, allow_pickle=False) as archive:
             self.head = {name: archive[name] for name in archive.files}
-        self.interpreter = Interpreter(model_path=str(path), num_threads=1)
+        options = {"model_path": str(path), "num_threads": 1}
+        if manifest.get("disable_delegate"):
+            options["experimental_op_resolver_type"] = OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
+        self.interpreter = Interpreter(**options)
         self.interpreter.allocate_tensors()
-        self.run = self.interpreter.get_signature_runner("serving_default")
+        self.input, = self.interpreter.get_input_details()
+        if tuple(self.input["shape"]) != (1, 224, 224, 3) or self.input["dtype"] != np.float32:
+            raise ValueError("Unexpected LiteRT retinal model input")
+        outputs = self.interpreter.get_output_details()
+        self.probability_output, = [item for item in outputs if tuple(item["shape"]) == (1, 5)]
+        self.feature_output, = [item for item in outputs if len(item["shape"]) == 4]
+
+    def run(self, image):
+        self.interpreter.set_tensor(self.input["index"], np.asarray(image, dtype=np.float32))
+        self.interpreter.invoke()
+        return {"probabilities": self.interpreter.get_tensor(self.probability_output["index"]),
+                "feature_maps": self.interpreter.get_tensor(self.feature_output["index"])}
 
     def __call__(self, batch, training=False):
         return np.concatenate([

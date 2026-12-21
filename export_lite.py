@@ -3,10 +3,10 @@
 import json
 from pathlib import Path
 import sys
-import tempfile
 
 import numpy as np
 import tensorflow as tf
+from tensorflow.python.framework.convert_to_constants import convert_variables_to_constants_v2
 
 import config
 from lite_model import LiteModel, class_attention
@@ -45,23 +45,32 @@ def export(output):
         return {"probabilities": probabilities, "feature_maps": feature_maps}
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as saved:
-        tf.saved_model.save(combined, saved, signatures={"serving_default": serve})
-        converter = tf.lite.TFLiteConverter.from_saved_model(saved)
-        converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS]
-        output.write_bytes(converter.convert())
+    # Freeze all weights before conversion. The inference-only artifact must
+    # contain constants rather than resource variables needing initialization.
+    frozen = convert_variables_to_constants_v2(serve.get_concrete_function())
+    converter = tf.lite.TFLiteConverter.from_concrete_functions([frozen])
+    converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS]
+    output.write_bytes(converter.convert())
 
     np.savez(output.with_suffix(".npz"), **head)
     manifest = {"source_sha256": file_sha256(source), "model_sha256": file_sha256(output),
                 "head_sha256": file_sha256(output.with_suffix(".npz")),
                 "gradcam_layer": config.GRADCAM_LAYER_NAME}
     output.with_suffix(".json").write_text(json.dumps(manifest), encoding="utf-8")
-    lite = LiteModel(output, config.MODEL_SHA256)
     feature_model = tf.keras.Model(model.input, conv.output)
     classifier_head = tf.keras.Model(conv.output, probability_tensor)
     rng = np.random.default_rng(42)
     sample = rng.uniform(-1, 1, size=(1, 224, 224, 3)).astype(np.float32)
     reference = np.asarray(tf.nest.flatten(model(sample, training=False))[0])
+    lite = LiteModel(output, config.MODEL_SHA256)
+    try:
+        np.testing.assert_allclose(lite(sample), reference, rtol=1e-3, atol=1e-4)
+    except AssertionError:
+        # Some CPU delegates differ on certain fused graphs. Only publish a
+        # configuration that has passed the original-model comparison.
+        manifest["disable_delegate"] = True
+        output.with_suffix(".json").write_text(json.dumps(manifest), encoding="utf-8")
+        lite = LiteModel(output, config.MODEL_SHA256)
     np.testing.assert_allclose(lite(sample), reference, rtol=1e-3, atol=1e-4)
     features = feature_model(sample, training=False)
     for target in range(5):

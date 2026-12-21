@@ -15,7 +15,9 @@ from PIL import Image
 os.environ["SKIP_BOOTSTRAP"] = "1"
 os.environ.setdefault("MPLCONFIGDIR", "/private/tmp/nammaretina-test-mpl")
 
-import app as web
+import config
+with patch.object(config, "SECRET_KEY", "offline-test-only-" * 3), patch.object(config, "SECRET_KEY_IS_DEFAULT", False):
+    import app as web
 import explainability_evaluation
 import lime_explainer
 import model_evaluation
@@ -190,6 +192,9 @@ class FlaskIntegrationSmokeTests(unittest.TestCase):
     def setUp(self):
         self.network = patch("database._get_sb", side_effect=AssertionError("Unexpected live DB call"))
         self.network.start()
+        refresh = patch("access_control.refresh_access", return_value=None)
+        refresh.start()
+        self.addCleanup(refresh.stop)
         self.addCleanup(self.network.stop)
         web.app.config.update(TESTING=True)
         self.client = web.app.test_client()

@@ -17,7 +17,9 @@ import cv2
 import numpy as np
 from PIL import Image
 
-import app as web
+import config
+with patch.object(config, "SECRET_KEY", "offline-test-only-" * 3), patch.object(config, "SECRET_KEY_IS_DEFAULT", False):
+    import app as web
 import database
 import gradcam
 import model_loader
@@ -32,6 +34,11 @@ class RegressionTests(unittest.TestCase):
     def setUp(self):
         self.network = patch.object(database, "_get_sb", side_effect=AssertionError("Unexpected live DB call"))
         self.network.start()
+        self.patch(web.access, "audit")
+        self.patch(web.access, "limit")
+        refresh = patch("access_control.refresh_access", return_value=None)
+        refresh.start()
+        self.addCleanup(refresh.stop)
         self.addCleanup(self.network.stop)
         self.tmp = tempfile.TemporaryDirectory(dir=web.BASE_DIR)
         self.addCleanup(self.tmp.cleanup)
@@ -68,17 +75,6 @@ class RegressionTests(unittest.TestCase):
         return {"csrf_token": "test-csrf", "patient_name": "Test Patient", "patient_age": "50",
                 "patient_gender": "Female", "retinal_image": (self.image(), "scan.png")}
 
-    def connection(self):
-        def execute(sql, params=()):
-            if "FROM Reports WHERE report_id" in sql:
-                return database._FakeResult([self.report])
-            if "FROM Patients WHERE patient_id" in sql:
-                return database._FakeResult([self.patient])
-            if "FROM Progression" in sql:
-                return database._FakeResult([])
-            raise AssertionError(sql)
-        return SimpleNamespace(execute=execute, close=lambda: None)
-
     def test_all_templates_compile(self):
         for name in web.app.jinja_env.list_templates():
             web.app.jinja_env.get_template(name)
@@ -105,11 +101,11 @@ class RegressionTests(unittest.TestCase):
         self.assertIn(token.encode(), response.data)
 
     def test_public_registration_blocked_after_bootstrap(self):
-        self.patch(web, "count_users", return_value=1)
         self.assertEqual(self.client.get("/register").status_code, 302)
 
     def test_backend_outage_shows_service_message(self):
-        self.patch(web, "count_users", side_effect=httpx.ConnectError("offline"))
+        self.login()
+        self.patch(web.access, "refresh_access", side_effect=httpx.ConnectError("offline"))
         response = self.client.get("/register")
         self.assertEqual(response.status_code, 503)
         self.assertIn(b"Service temporarily unavailable", response.data)
@@ -129,43 +125,24 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["status"], "ok")
 
-    def test_new_oauth_accounts_auto_provision_as_doctor(self):
-        sb = Mock()
-        empty = SimpleNamespace(data=[])
-        sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = empty
-        sb.table.return_value.select.return_value.ilike.return_value.limit.return_value.execute.return_value = empty
-        sb.table.return_value.insert.return_value.execute.return_value = empty
-        sb.auth.admin.list_users.return_value = SimpleNamespace(users=[])
-        self.patch(database, "_get_sb", return_value=sb)
-        self.patch(database, "count_users", return_value=1)
-        result = database.get_or_create_sso_user("new-user", "new@example.com", full_name="New Doctor")
-        self.assertEqual(result["role"], "doctor")
-        self.assertEqual(result["user_id"], "new-user")
-        sb.table.return_value.insert.assert_called_once()
+    def test_new_oauth_accounts_require_approval(self):
+        user = SimpleNamespace(id="new", email="new@example.com", email_confirmed_at="today")
+        lookup = self.patch(database, "active_member", return_value=None)
+        self.assertIsNone(database.approved_sso_user(user))
+        lookup.assert_called_once_with("new")
 
-    def test_oauth_links_preprovisioned_email(self):
-        sb = Mock()
-        empty = SimpleNamespace(data=[])
-        role = SimpleNamespace(data=[{"username": "Friend", "role": "doctor"}])
-        # 1) google uid has no role, 2) password uid has role, 3) google uid still no role before insert
-        sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.side_effect = [
-            empty, role, empty
-        ]
-        sb.table.return_value.insert.return_value.execute.return_value = empty
-        sb.auth.admin.list_users.return_value = SimpleNamespace(
-            users=[SimpleNamespace(id="pwd-uid", email="friend@gmail.com")]
-        )
-        self.patch(database, "_get_sb", return_value=sb)
-        self.patch(database, "count_users", return_value=2)
-        result = database.get_or_create_sso_user("google-uid", "friend@gmail.com")
-        self.assertEqual(result["user_id"], "google-uid")
-        self.assertEqual(result["username"], "Friend")
-        self.assertEqual(result["role"], "doctor")
-        sb.table.return_value.insert.assert_called_once()
+    def test_oauth_requires_confirmed_identity(self):
+        user = SimpleNamespace(id="existing", email="friend@example.com", email_confirmed_at=None)
+        lookup = self.patch(database, "active_member", return_value={"role": "doctor"})
+        self.assertIsNone(database.approved_sso_user(user))
+        lookup.assert_not_called()
+        user.email_confirmed_at = "today"
+        self.assertEqual(database.approved_sso_user(user)["role"], "doctor")
+        lookup.assert_called_once_with("existing")
 
     def test_oauth_retains_requested_destination(self):
         self.patch(web, "exchange_oauth_code", return_value=SimpleNamespace(id="u", email="u@example.com", user_metadata={}))
-        self.patch(web, "get_or_create_sso_user", return_value={"user_id": "u", "username": "Doctor", "role": "doctor", "email": "u@example.com"})
+        self.patch(web, "approved_sso_user", return_value={"org_id": 1, "session_version": 1, "user_id": "u", "username": "Doctor", "role": "doctor", "email": "u@example.com"})
         with self.client.session_transaction() as session:
             session["next_url"] = "/dashboard"
             session["oauth_code_verifier"] = "test-verifier"
@@ -205,17 +182,17 @@ class RegressionTests(unittest.TestCase):
 
     def test_local_media_survives_signing_outage_and_stays_in_category(self):
         self.login()
-        self.patch(web, "storage_path_to_signed_url", return_value=None)
         self.patch(web, "get_signed_url", return_value=None)
+        self.patch(web, "get_report", return_value=dict(self.report, image_path="retinal-images/uploads/restored.png"))
         path = web.UPLOAD_DIR / "restored.png"
         Image.new("RGB", (8, 8), "red").save(path)
         with web.app.test_request_context():
-            url = web.db_path_to_url("retinal-images/uploads/restored.png")
-        self.assertEqual(url, "/files/uploads/restored.png")
+            url = web.db_path_to_url("retinal-images/uploads/restored.png", 7)
+        self.assertEqual(url, "/files/uploads/restored.png?report_id=7")
         with self.client.get(url) as response:
             self.assertEqual(response.data, path.read_bytes())
         # Another category must never resolve a file from the uploads directory.
-        self.assertIn(b"<svg", self.client.get("/files/heatmaps/restored.png").data)
+        self.assertEqual(self.client.get("/files/heatmaps/restored.png?report_id=7").status_code, 404)
 
     def test_legacy_simulation_regenerates_real_scalar_attention(self):
         self.report["heatmap_path"] = "heatmaps/heatmaps/scan_gradcam.png"
@@ -260,7 +237,6 @@ class RegressionTests(unittest.TestCase):
 
     def test_administrator_keeps_session_when_creating_account(self):
         self.login("admin")
-        self.patch(web, "count_users", return_value=1)
         self.patch(web, "create_user", return_value="new-doctor")
         response = self.client.post("/register", data={"csrf_token": "test-csrf", "username": "New Doctor", "email": "new@example.com", "password": "test-password", "confirm_password": "test-password"})
         self.assertEqual(response.location, "/dashboard")
@@ -381,15 +357,15 @@ class RegressionTests(unittest.TestCase):
         self.login()
         self.report["confidence"] = 0
         self.patch(web, "get_report", return_value=self.report)
-        self.patch(web, "get_connection", return_value=self.connection())
+        self.patch(web, "get_patient", return_value=self.patient)
         self.assertEqual(self.client.get("/download/7").location, "/result/7")
         self.assertEqual(self.client.get("/xai/7").location, "/result/7")
 
     def test_historical_result_uses_visit_status(self):
         self.login()
-        self.patch(web, "get_connection", return_value=self.connection())
+        self.patch(web, "get_report", return_value=self.report)
+        self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report, dict(self.report, report_id=8, severity=4, date="2026-02-01")])
-        self.patch(web, "storage_path_to_signed_url", return_value="")
         response = self.client.get("/result/7")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"status-Initial", response.data)
@@ -398,7 +374,8 @@ class RegressionTests(unittest.TestCase):
 
     def test_report_sections_stay_identical_for_every_grade_and_missing_content(self):
         self.login()
-        self.patch(web, "get_connection", return_value=self.connection())
+        self.patch(web, "get_report", return_value=self.report)
+        self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
         self.patch(web, "resolve_artifact", return_value=None)
         self.patch(web, "storage_object_exists", return_value=False)
@@ -433,17 +410,17 @@ class RegressionTests(unittest.TestCase):
     def test_complete_report_keeps_images_overlay_and_safe_supplementary_text(self):
         self.login()
         self.report.update(heatmap_path="heatmaps/heatmaps/heat.png", llm_summary="<script>alert('test')</script>")
-        self.patch(web, "get_connection", return_value=self.connection())
+        self.patch(web, "get_report", return_value=self.report)
+        self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
         self.patch(web, "resolve_artifact", return_value=None)
         self.patch(web, "storage_object_exists", return_value=True)
-        self.patch(web, "storage_path_to_signed_url", side_effect=lambda p: "/test/" + Path(p).name)
         sim = self.patch(web, "ensure_simulation_for_report", return_value="/test/simulation.png")
         response = self.client.get("/result/7")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'data-gradcam-overlay', response.data)
-        self.assertIn(b'/test/scan.png', response.data)
-        self.assertIn(b'/test/heat.png', response.data)
+        self.assertIn(b'/files/uploads/scan.png?report_id=7', response.data)
+        self.assertIn(b'/files/heatmaps/heat.png?report_id=7', response.data)
         self.assertIn(b'/test/simulation.png', response.data)
         self.assertIn(b'&lt;script&gt;', response.data)
         self.assertNotIn(b"<script>alert", response.data)
@@ -455,7 +432,6 @@ class RegressionTests(unittest.TestCase):
         self.patch(web, "get_reports_for_patient", return_value=[
             dict(self.report, report_id=6, severity=4, date="2025-12-01"), self.report,
         ])
-        self.patch(web, "storage_path_to_signed_url", return_value="")
         # No separate Progression table is needed to produce a consistent view.
         response = self.client.get("/patient/5")
         self.assertEqual(response.status_code, 200)
@@ -543,20 +519,15 @@ class RegressionTests(unittest.TestCase):
 
     def test_directory_status_agrees_with_report_without_progression_rows(self):
         previous = dict(self.report, report_id=6, severity=3, date="2025-12-01")
-        def execute(sql, params=()):
-            if "FROM Patients" in sql:
-                return database._FakeResult([self.patient])
-            if "FROM Reports" in sql:
-                return database._FakeResult([self.report, previous])
-            raise AssertionError("Directory should use report-derived history")
-        self.patch(web, "get_connection", return_value=SimpleNamespace(execute=execute, close=lambda: None))
-        directory = web._build_patient_directory()
+        self.patch(database, "reports_for_page", return_value=[self.report, previous])
+        directory = web._build_patient_directory([self.patient])
         self.assertEqual(directory[0]["latest_status"], "Improved")
         self.assertEqual(directory[0]["latest_severity"], 2)
 
     def test_reports_list_shows_all_reports(self):
         self.login()
-        self.patch(web, "get_all_reports", return_value=[self.report])
+        self.patch(database, "directory_page", return_value=([self.report], False))
+        self.patch(database, "patients_for_page", return_value={5: self.patient})
         self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
         response = self.client.get("/reports")
@@ -576,6 +547,7 @@ class RegressionTests(unittest.TestCase):
             "latest_severity_label": "Moderate",
             "summary": "Moderate DR — worsening",
         }]
+        self.patch(database, "directory_page", return_value=([self.patient], False))
         self.patch(web, "_build_patient_directory", return_value=directory)
         response = self.client.get("/patients")
         self.assertEqual(response.status_code, 200)

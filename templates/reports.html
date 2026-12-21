@@ -5,7 +5,7 @@
   <div>
     <p class="page-kicker">Diagnostic archive</p>
     <h1>Reports</h1>
-    <p class="page-sub">All screening reports across patients · {{ total_reports }} total</p>
+    <p class="page-sub">{{ total_reports }} screening reports on this page</p>
   </div>
   <a id="btn-new-scan" href="{{ url_for('index') }}" class="btn btn-primary">New Screening</a>
 </div>
@@ -13,7 +13,7 @@
 {% if report_rows %}
 <div class="card">
   <div class="toolbar">
-    <input id="reportSearch" type="search" placeholder="Search by patient, report ID, or severity…">
+    <input id="reportSearch" type="search" placeholder="Search this page by patient, report ID, or severity…">
     <select id="reportSevFilter" aria-label="Filter by severity">
       <option value="">All severities</option>
       {% for k, v in dr_classes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
@@ -80,10 +80,11 @@
   <a class="btn btn-primary" href="{{ url_for('index') }}">New Screening</a>
 </div>
 {% endif %}
+{% include 'partials/pages.html' %}
 {% endblock %}
 
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   var s = document.getElementById('reportSearch');
   var f = document.getElementById('reportSevFilter');

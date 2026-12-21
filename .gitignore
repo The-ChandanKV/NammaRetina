@@ -41,6 +41,7 @@ APTOS-19/train_images/
 APTOS-19/val_images/
 APTOS-19/test_images/
 
+supabase/.temp/
 # Temp
 pdf_text.txt
 

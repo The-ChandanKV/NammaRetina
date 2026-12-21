@@ -32,7 +32,7 @@ HUGGINGFACE_API_KEY=your-huggingface-api-key
 
 # Session signing key for login (set a long random value in production).
 # If unset, a built-in development default is used and the app logs a warning.
-SECRET_KEY=change-me-to-a-long-random-string
+SECRET_KEY=<generate a private random value as described below>
 ```
 
 ### 3. Place the trained model (optional)
@@ -67,12 +67,23 @@ python app.py
 
 Then open **http://localhost:5001** — the public landing page loads at `/`. Use **Sign In** for the clinical app.
 
-### 6. Create your account
+### 6. Configure clinical access
 
-The dashboard and all patient data are behind a login. On first run, open `/login` and use
-**Account setup** to register. **The first account created becomes the admin.** After setup, an administrator must create additional
-accounts using **Add account**. Google sign-in is available to provisioned users. Approved clinicians
-share the care-team dashboard; patient assignments and organization isolation are not implemented.
+Use a private random SECRET_KEY generated once with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+Set APP_ENV=production for HTTPS deployments and TRUST_PROXY=1 only behind a single trusted reverse proxy. Render enables both automatically.
+
+Apply the clinical access migration under `supabase/migrations` to a copy of the existing schema first.
+It groups legacy data in organization 1, keeps admins active, disables previously auto-provisioned doctors and leaves legacy patients unassigned.
+The old application is incompatible with these changes. Coordinate the schema and app cutover with sign-ins and writes paused.
+For a new installation, provision the first verified Supabase Auth account and its administrator row in user_roles (user_id, username, role, org_id) through a trusted database administrator.
+Set NAMMA_ORG_ID for offline administrative imports.
+
+Use **Add account** for approved doctors. Password and Google login require an active role for the same Supabase Auth UUID.
+In **Team access**, verify the UUID against Supabase Auth before approving an account. Assign a patient by ID.
+Doctors see their own new patients and current assignments. Administrators see all patients in their organization.
+Logout revokes all sessions for the user. Role changes and deactivation invalidate existing sessions on the next request.
+Directory counts and filters apply to the displayed page. Rate limits run in memory per worker.
+The private audit_events table records access attempts and administrative actions, including request IP and user agent.
 
 > To run with the auto-reloader/debugger for local development, set `FLASK_DEBUG=1`. Debug mode is
 > **off** by default so it is never accidentally enabled in production.
@@ -103,7 +114,7 @@ When you upload a retinal image through the web interface, the following pipelin
 | `/` | GET | Public | Premium landing page (Vite build in `static/landing/`) |
 | `/landing/<path>` | GET | Public | Landing JS/CSS/images only (no patient files) |
 | `/login` | GET/POST | Public | Sign-in (existing Flask auth) |
-| `/register` | GET/POST | Public* | First-user bootstrap / admin account creation |
+| `/register` | GET/POST | Admin | Create approved doctor accounts |
 | `/logout` | POST | — | Sign out → returns to landing |
 | `/scan` | GET | Required | Retinal upload form (endpoint name: `index`) |
 | `/upload` | POST | Required | Runs the full diagnostic pipeline |
@@ -115,7 +126,7 @@ When you upload a retinal image through the web interface, the following pipelin
 | `/evaluation` | GET | Admin | Research model-evaluation dashboard |
 | `/files/<subdir>/<filename>` | GET | Required | Serves uploaded images, heatmaps, and simulations |
 
-\*Public registration is locked after the first admin account exists.
+Only administrators can create clinical accounts.
 
 ### Landing ↔ Flask integration
 
@@ -244,7 +255,7 @@ on the new-scan form creates a new patient, even if another record has the same 
 Training data preparation and online inference share `retinal_preprocessing.py`.
 
 All POST forms require a session CSRF token. Generated files under `/static/` are blocked; private
-artifacts are accessed through authenticated routes or short-lived Supabase signed URLs. PDFs and
+artifacts are accessed through report-scoped authenticated routes. PDFs and
 source images can be restored from storage after a deployment. Failed storage writes are surfaced.
 
 XAI displays only recorded classifier scores. Older reports without probability metadata show it as
@@ -325,7 +336,7 @@ See [measured results](training/results/cpu_metrics.json),
 
 - Database list/history queries page through results instead of silently accepting Supabase's row limit. Storage existence checks search and page for the requested filename.
 - Restored images remain usable when Storage URL signing is unavailable. Local file serving stays within the requested artifact category.
-- Sign-in destinations survive password errors and Google sign-in. OAuth callbacks require a browser-bound PKCE verifier; obsolete bearer tokens in URLs are rejected. Google account provisioning policy is unchanged.
+- Sign-in destinations survive password errors and Google sign-in. OAuth callbacks require a browser-bound PKCE verifier; obsolete bearer tokens in URLs are rejected. Google sign-in requires an approved Supabase identity.
 - Grad-CAM scalar maps are projected back through the exact inference crop into original-image coordinates. The RGB overlay and a separate grayscale `*_gradcam_attention.png` are persisted. Shared preprocessing produces the same classifier pixels as before.
 - Illustrative simulations use genuine scalar attention, reject RGB overlays and empty maps, and use versioned `*_simulation_v2.png` caches. Viewing or exporting an older report reuses stored attention or a cached simulation. If neither is available, the report shows the simulation as unavailable without running the classifier again. Grad-CAM computes gradients only through layers after the target feature map to reduce memory usage during new screening.
 - Model initialization is serialized across worker threads. Temporary load/download failures can recover after a 30-second backoff. Images exceeding 20 megapixels are rejected before inference to bound decoding memory.

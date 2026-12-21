@@ -19,6 +19,7 @@ from urllib.parse import urlsplit, unquote
 
 from flask import (
     Flask,
+    g,
     flash,
     redirect,
     render_template,
@@ -35,19 +36,18 @@ import httpx
 from postgrest.exceptions import APIError
 
 import config
+import access_control as access
+import database
 from database import (
     add_patient,
     add_report,
-    count_users,
     create_user,
-    get_connection,
     get_patient,
     get_reports_for_patient,
     init_db,
     verify_user,
     upload_file,
     get_signed_url,
-    storage_path_to_signed_url,
     update_report_llm_summary,
     BUCKET_IMAGES,
     BUCKET_HEATMAPS,
@@ -55,10 +55,9 @@ from database import (
     get_oauth_sign_in_url,
     exchange_oauth_code,
     get_user_from_access_token,
-    get_or_create_sso_user,
+    approved_sso_user,
     download_storage_file,
     get_report,
-    get_all_reports,
     DatabaseUnavailable,
     storage_object_exists,
 )
@@ -89,10 +88,7 @@ app = Flask(
     template_folder=config.TEMPLATE_DIR,
     static_folder=config.STATIC_DIR,
 )
-app.secret_key = secrets.token_hex(32) if config.SECRET_KEY_IS_DEFAULT else config.SECRET_KEY
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = bool(os.getenv("RENDER"))
+access.configure(app)
 app.config["MAX_CONTENT_LENGTH"] = config.MAX_CONTENT_LENGTH
 app.config["TEMPLATES_AUTO_RELOAD"] = True  # always read templates fresh from disk
 
@@ -102,18 +98,18 @@ def response_headers(response):
     response.headers["X-App-Revision"] = os.getenv("RENDER_GIT_COMMIT", "local")
     # Landing assets set their own Cache-Control; do not overwrite with no-store.
     if request.endpoint not in {"static", "landing_assets", "landing"}:
-        if "Cache-Control" not in response.headers:
-            response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
+        f"script-src 'self' 'nonce-{g.csp_nonce}'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; font-src 'self' data:; form-action 'self'"
+    )
+    if request.is_secure or app.config["SESSION_COOKIE_SECURE"]:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
     return response
-
-if config.SECRET_KEY_IS_DEFAULT:
-    logger.warning(
-        "SECRET_KEY is the built-in development default. Set the SECRET_KEY "
-        "environment variable to a random secret before deploying — sessions "
-        "A temporary random session key is being used for this process."
-    )
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "bmp", "tiff", "tif"}
 
@@ -133,6 +129,7 @@ LANDING_DIR = Path(config.STATIC_DIR) / "landing"
 
 @app.before_request
 def protect_requests():
+    g.csp_nonce = secrets.token_urlsafe(24)
     # Flask's built-in static endpoint must never expose patient artifacts.
     # Landing assets are served only via /landing/* (see landing_assets).
     if request.endpoint == "static":
@@ -146,6 +143,9 @@ def protect_requests():
         supplied = request.form.get("csrf_token", "")
         if not expected or not secrets.compare_digest(expected, supplied):
             abort(400, description="Your form expired. Reload the page and try again.")
+
+
+    return access.check_request()
 
 
 @app.route("/health")
@@ -176,7 +176,7 @@ def backend_unavailable(error):
 def form_tokens():
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_urlsafe(32)
-    return {"csrf_token": session["csrf_token"]}
+    return {"csrf_token": session["csrf_token"], "csp_nonce": g.csp_nonce}
 
 
 def resolve_artifact(storage_path, directory):
@@ -225,7 +225,7 @@ def ensure_simulation_for_report(report: dict, progression_rows: list | None,
     remote_key = f"simulations/{sim_filename}"
 
     if local_sim.is_file() and local_sim.stat().st_size > 0:
-        return url_for("serve_file", subdir="simulations", filename=sim_filename)
+        return url_for("serve_file", report_id=report["report_id"], subdir="simulations", filename=sim_filename)
 
     # Prefer an already-uploaded simulation without regenerating.
     if get_signed_url(BUCKET_REPORTS, remote_key):
@@ -233,7 +233,7 @@ def ensure_simulation_for_report(report: dict, progression_rows: list | None,
             download_storage_file(f"{BUCKET_REPORTS}/{remote_key}", local_sim)
         except Exception:
             logger.info("Using remote simulation URL without local cache: %s", remote_key)
-        return url_for("serve_file", subdir="simulations", filename=sim_filename)
+        return url_for("serve_file", report_id=report["report_id"], subdir="simulations", filename=sim_filename)
 
     image_local = resolve_artifact(image_path, UPLOAD_DIR)
     heatmap_local = resolve_artifact(heatmap_path, HEATMAP_DIR)
@@ -288,7 +288,7 @@ def ensure_simulation_for_report(report: dict, progression_rows: list | None,
             upload_file(sim_path, BUCKET_REPORTS, remote_key)
         except Exception:
             logger.warning("Simulation generated but storage upload failed", exc_info=True)
-        return url_for("serve_file", subdir="simulations", filename=Path(sim_path).name)
+        return url_for("serve_file", report_id=report["report_id"], subdir="simulations", filename=Path(sim_path).name)
     except Exception:
         logger.warning("Simulation regeneration failed", exc_info=True)
         return None
@@ -298,39 +298,13 @@ def _allowed_file(filename: str) -> bool:
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def db_path_to_url(rel_path: str | None) -> str:
-    """Convert a DB-stored relative path like 'static\\uploads\\file.png' into a URL."""
-    if not rel_path:
-        return url_for("serve_file", subdir="placeholder", filename="none.svg")
-    if str(rel_path).split("/", 1)[0] in {BUCKET_IMAGES, BUCKET_HEATMAPS, BUCKET_REPORTS}:
-        signed = storage_path_to_signed_url(rel_path)
-        if signed:
-            return signed
-        # A restored local artifact remains usable during a signing outage.
-        _, remote = str(rel_path).split("/", 1)
-        subdir = remote.split("/", 1)[0]
-        if subdir in {"uploads", "heatmaps", "reports", "simulations"}:
-            return url_for("serve_file", subdir=subdir, filename=Path(remote).name)
-        return ""
-    normalised = str(rel_path).replace("\\", "/")
-    if normalised.startswith("static/"):
-        normalised = normalised[len("static/"):]
-    parts = normalised.split("/")
-    if len(parts) >= 2:
-        subdir = parts[-2]
-        filename = parts[-1]
-    else:
-        subdir = "uploads"
-        filename = parts[-1]
-    return url_for("serve_file", subdir=subdir, filename=filename)
-
-
 @app.template_filter("file_url")
-def file_url_filter(rel_path: str | None) -> str:
-    return db_path_to_url(rel_path)
-
-
-# ─── Routes ───────────────────────────────────────────────────────────────────
+def db_path_to_url(path, report_id):
+    if not path:
+        return ""
+    parts = str(path).replace(chr(92), "/").split("/")
+    category = parts[-2] if len(parts) > 1 else "uploads"
+    return url_for("serve_file", subdir=category, filename=parts[-1], report_id=report_id)
 
 
 def login_required(view):
@@ -357,12 +331,8 @@ def admin_required(view):
 
 
 @app.route("/register", methods=["GET", "POST"])
+@admin_required
 def register():
-    """Create a new account. The first account created becomes the admin."""
-    first_account = count_users() == 0
-    if not first_account and session.get("role") != "admin":
-        flash("Account registration is restricted. Ask your administrator for access.", "warning")
-        return redirect(url_for("signin"))
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         email    = request.form.get("email", "").strip().lower()
@@ -375,31 +345,33 @@ def register():
         if "@" not in email:
             flash("Please enter a valid email address.", "danger")
             return redirect(url_for("register"))
-        if len(password) < 6:
-            flash("Password must be at least 6 characters.", "danger")
+        if len(password) < 12:
+            flash("Password must be at least 12 characters.", "danger")
             return redirect(url_for("register"))
         if password != confirm:
             flash("Passwords do not match.", "danger")
             return redirect(url_for("register"))
 
-        role = "admin" if first_account else "doctor"
         try:
-            user_id = create_user(username, password, email=email, role=role)
-        except Exception as exc:
-            flash(f"Registration failed: {exc}", "danger")
+            user_id = create_user(username, password, email=email, role="doctor")
+        except Exception:
+            flash("Registration failed. Check the account details.", "danger")
             return redirect(url_for("register"))
-
-        if not first_account:
-            flash(f"Account created for {username}.", "success")
-            return redirect(url_for("dashboard"))
-        session.clear()
-        session["user_id"] = user_id
-        session["username"] = username
-        session["role"] = role
-        flash(f"Welcome, {username}! Your account has been created.", "success")
+        access.audit("create_account", subject_id=user_id)
+        flash(f"Account created for {username}.", "success")
         return redirect(url_for("dashboard"))
+    return render_template("register.html")
 
-    return render_template("register.html", first_account=first_account)
+
+@app.route("/admin/access", methods=["GET", "POST"])
+@admin_required
+def manage_team():
+    if request.method == "POST":
+        access.manage_access()
+        flash("Access updated.", "success")
+        return redirect(url_for("manage_team"))
+    access.audit("team_view")
+    return render_template("access.html", members=access.team())
 
 
 def _validated_next(value: str, default: str) -> str:
@@ -430,14 +402,11 @@ def _auth_signin_view():
         password = request.form.get("password", "")
         user = verify_user(email, password)
         if user is None:
+            access.audit("login_failed")
             flash("Invalid email or password.", "danger")
             return redirect(url_for("signin", next=_safe_next_url()))
 
-        session.clear()
-        session["user_id"] = user["user_id"]
-        session["username"] = user["username"]
-        session["role"] = user["role"]
-
+        access.start_session(user)
         flash(f"Welcome back, {user['username']}!", "success")
         return redirect(_safe_next_url("dashboard"))
 
@@ -459,7 +428,11 @@ def login():
 @app.route("/logout", methods=["POST"])
 def logout():
     """Clear the session and return to the public landing page."""
-    session.clear()
+    try:
+        if session.get("user_id") and session.get("session_version"):
+            access.end_session()
+    finally:
+        session.clear()
     flash("You have been logged out.", "success")
     return redirect(url_for("landing"))
 
@@ -520,27 +493,13 @@ def auth_callback():
         flash("Could not retrieve your user details from Google.", "danger")
         return redirect(url_for("signin"))
 
-    full_name = None
-    if hasattr(user, "user_metadata") and isinstance(user.user_metadata, dict):
-        full_name = user.user_metadata.get("full_name") or user.user_metadata.get("name")
-
-    try:
-        user_record = get_or_create_sso_user(
-            user_id=str(user.id),
-            email=str(user.email) if user.email else "",
-            full_name=full_name,
-        )
-    except Exception as exc:
-        logger.error("Failed to provision SSO user: %s", exc)
-        flash(f"Account setup failed: {exc}", "danger")
+    user_record = approved_sso_user(user)
+    if not user_record:
+        access.audit("sso_denied", subject_id=str(user.id))
+        flash("An administrator must approve your account before sign-in.", "warning")
         return redirect(url_for("signin"))
-
     next_url = session.get("next_url")
-    session.clear()
-    session["user_id"] = user_record["user_id"]
-    session["username"] = user_record["username"]
-    session["role"] = user_record["role"]
-    session["email"] = user_record["email"]
+    access.start_session(user_record)
 
     flash(f"Welcome, {user_record['username']}! Signed in with Google.", "success")
     return redirect(_validated_next(next_url, url_for("dashboard")))
@@ -611,6 +570,8 @@ def index():
     pid = request.args.get("patient_id", type=int)
     if pid:
         prefill = get_patient(pid)
+        if prefill:
+            access.audit("prefill", pid)
     return render_template("index.html", prefill=prefill)
 
 
@@ -744,6 +705,7 @@ def upload():
             llm_summary="(pending)",
             date=today_str,
         )
+        access.audit("upload", patient_id, report_id)
         logger.info("Report saved with ID %d", report_id)
 
         # Derive the visit snapshot from Reports. A stale or missing secondary
@@ -817,20 +779,13 @@ def upload():
 @login_required
 def result(report_id: int):
     """Display the full diagnostic result for a report."""
-    conn = get_connection()
-    try:
-        report = conn.execute(
-            "SELECT * FROM Reports WHERE report_id = ?", (report_id,)
-        ).fetchone()
-        if report is None:
-            flash("Report not found.", "danger")
-            return redirect(url_for("index"))
-        patient = conn.execute(
-            "SELECT * FROM Patients WHERE patient_id = ?", (report["patient_id"],)
-        ).fetchone()
-    finally:
-        conn.close()
-    if patient is None:
+    report = get_report(report_id)
+    if report:
+        access.audit(request.endpoint, report["patient_id"], report_id)
+    if not report:
+        abort(404)
+    patient = get_patient(report["patient_id"])
+    if not patient:
         abort(404)
     context = build_report_context(dict(report), dict(patient),
                                    get_reports_for_patient(report["patient_id"]))
@@ -850,8 +805,8 @@ def result(report_id: int):
         confidence_pct=report["confidence_pct"], model_used=report["model_used"],
         progression_status=context["progression_status"],
         progression=context["progression"], longitudinal=context["longitudinal"],
-        image_url=db_path_to_url(report.get("image_path")) if image_available else "",
-        heatmap_url=db_path_to_url(report.get("heatmap_path")) if heatmap_available else "",
+        image_url=db_path_to_url(report.get("image_path"), report_id) if image_available else "",
+        heatmap_url=db_path_to_url(report.get("heatmap_path"), report_id) if heatmap_available else "",
         image_available=image_available, heatmap_available=heatmap_available,
         media_missing=not image_available, simulation_url=simulation_url,
         simulation_method=SIMULATION_METHOD_DESCRIPTION,
@@ -865,21 +820,14 @@ def xai_explain(report_id: int):
     """Dedicated Explainable-AI dashboard for a single report.
     Runs all XAI components locally — no API key required.
     """
-    conn = get_connection()
-    try:
-        report = conn.execute(
-            "SELECT * FROM Reports WHERE report_id = ?", (report_id,)
-        ).fetchone()
-        if report is None:
-            flash("Report not found.", "danger")
-            return redirect(url_for("dashboard"))
-        patient = conn.execute(
-            "SELECT * FROM Patients WHERE patient_id = ?",
-            (report["patient_id"],),
-        ).fetchone()
-    finally:
-        conn.close()
-
+    report = get_report(report_id)
+    if report:
+        access.audit(request.endpoint, report["patient_id"], report_id)
+    if not report:
+        abort(404)
+    patient = get_patient(report["patient_id"])
+    if not patient:
+        abort(404)
     report = normalize_report(report)
     if not report["model_used"]:
         flash("No prediction is available to explain for this report.", "warning")
@@ -913,10 +861,10 @@ def xai_explain(report_id: int):
     lime_cached = load_lime_artifact(REPORT_DIR, report_id)
     lime_url = None
     if lime_cached and Path(lime_cached.get("overlay_path", "")).exists():
-        lime_url = url_for("serve_file", subdir="reports", filename=Path(lime_cached["overlay_path"]).name)
+        lime_url = url_for("serve_file", report_id=report_id, subdir="reports", filename=Path(lime_cached["overlay_path"]).name)
 
-    image_url = db_path_to_url(report["image_path"])
-    heatmap_url = db_path_to_url(report["heatmap_path"])
+    image_url = db_path_to_url(report["image_path"], report_id)
+    heatmap_url = db_path_to_url(report["heatmap_path"], report_id)
 
     return render_template(
         "xai.html",
@@ -940,6 +888,8 @@ def xai_explain(report_id: int):
 def generate_lime(report_id: int):
     """On-demand genuine LIME explanation for the predicted class."""
     report = get_report(report_id)
+    if report:
+        access.audit(request.endpoint, report["patient_id"], report_id)
     if report is None:
         abort(404)
     report = normalize_report(report)
@@ -1013,51 +963,52 @@ def _patient_status_summary(
     return f"{grade} — initial"
 
 
-def _build_patient_directory() -> list[dict]:
-    """Load all patients with latest severity, progression status, and one-liner."""
-    conn = get_connection()
-    try:
-        patients = conn.execute(
-            "SELECT * FROM Patients ORDER BY patient_id DESC"
-        ).fetchall()
-        patient_data = []
-        for p in patients:
-            reports = conn.execute(
-                "SELECT * FROM Reports WHERE patient_id = ? ORDER BY date DESC",
-                (p["patient_id"],),
-            ).fetchall()
-            reports = sorted((normalize_report(r) for r in reports), key=report_order, reverse=True)
-            view = build_report_context(reports[0], dict(p), reports) if reports else None
-            progression = list(reversed(view["progression"])) if view else []
-            latest_status = view["progression_status"] if view else "No scans"
-            latest_severity = reports[0]["severity"] if reports and reports[0]["model_used"] else None
-            patient_data.append({
-                "patient": p,
-                "reports": reports,
-                "progression": progression,
-                "latest_status": latest_status,
-                "latest_severity": latest_severity,
-                "latest_severity_label": (
-                    config.DR_CLASSES.get(latest_severity, "N/A")
-                    if latest_severity is not None else "N/A"
-                ),
-                "summary": _patient_status_summary(
-                    latest_severity, latest_status, len(reports)
-                ),
-            })
-        return patient_data
-    finally:
-        conn.close()
+def page_rows(table):
+    page = max(1, min(request.args.get("page", 1, type=int) or 1, 1000000))
+    rows, more = database.directory_page(table, page)
+    key = "patient_id" if table == "patients" else "report_id"
+    access.audit(request.endpoint, record_ids=[row[key] for row in rows])
+    return rows, page, more
+
+
+def _build_patient_directory(patients):
+    histories = {p["patient_id"]: [] for p in patients}
+    for report in database.reports_for_page(list(histories)):
+        histories[report["patient_id"]].append(report)
+    patient_data = []
+    for p in patients:
+        reports = histories[p["patient_id"]]
+        reports = sorted((normalize_report(r) for r in reports), key=report_order, reverse=True)
+        view = build_report_context(reports[0], dict(p), reports) if reports else None
+        progression = list(reversed(view["progression"])) if view else []
+        latest_status = view["progression_status"] if view else "No scans"
+        latest_severity = reports[0]["severity"] if reports and reports[0]["model_used"] else None
+        patient_data.append({
+            "patient": p,
+            "reports": reports,
+            "progression": progression,
+            "latest_status": latest_status,
+            "latest_severity": latest_severity,
+            "latest_severity_label": (
+                config.DR_CLASSES.get(latest_severity, "N/A")
+                if latest_severity is not None else "N/A"
+            ),
+            "summary": _patient_status_summary(
+                latest_severity, latest_status, len(reports)
+            ),
+        })
+    return patient_data
 
 
 @app.route("/patients")
 @login_required
 def patients_list():
     """Directory of all patients with current status and a short summary."""
-    patient_data = _build_patient_directory()
+    patients, page, more = page_rows("patients")
+    patient_data = _build_patient_directory(patients)
     return render_template(
         "patients.html",
-        patient_data=patient_data,
+        patient_data=patient_data, page=page, more=more,
         dr_classes=config.DR_CLASSES,
         total_patients=len(patient_data),
     )
@@ -1067,15 +1018,15 @@ def patients_list():
 @login_required
 def reports_list():
     """List every diagnostic report across all patients."""
-    reports = get_all_reports()
+    reports, page, more = page_rows("reports")
     rows = []
-    patient_cache: dict[int, dict | None] = {}
+    patient_cache = database.patients_for_page(list({r["patient_id"] for r in reports}))
     for report in reports:
         report = normalize_report(report)
         pid = int(report["patient_id"])
-        if pid not in patient_cache:
-            patient_cache[pid] = get_patient(pid)
-        patient = patient_cache[pid]
+        patient = patient_cache.get(pid)
+        if not patient:
+            continue
         confidence = float(report.get("confidence") or 0)
         model_used = report["model_used"]
         severity = report["severity"] if model_used else None
@@ -1093,7 +1044,7 @@ def reports_list():
         )
     return render_template(
         "reports.html",
-        report_rows=rows,
+        report_rows=rows, page=page, more=more,
         dr_classes=config.DR_CLASSES,
         total_reports=len(rows),
     )
@@ -1103,7 +1054,8 @@ def reports_list():
 @login_required
 def dashboard():
     """Doctor dashboard — list all patients and their reports."""
-    patient_data = _build_patient_directory()
+    patients, page, more = page_rows("patients")
+    patient_data = _build_patient_directory(patients)
     stats = {
         "patients": len(patient_data),
         "reports": sum(len(i["reports"]) for i in patient_data),
@@ -1112,7 +1064,7 @@ def dashboard():
     }
     return render_template(
         "dashboard.html",
-        patient_data=patient_data,
+        patient_data=patient_data, page=page, more=more,
         dr_classes=config.DR_CLASSES,
         stats=stats,
     )
@@ -1126,6 +1078,7 @@ def patient_detail(patient_id: int):
     if patient is None:
         flash("Patient not found.", "danger")
         return redirect(url_for("dashboard"))
+    access.audit("patient_detail", patient_id)
     reports = sorted((normalize_report(r) for r in get_reports_for_patient(patient_id)), key=report_order, reverse=True)
     # The chart and report overview use the same report-derived visit history.
     graph_url = None
@@ -1136,9 +1089,9 @@ def patient_detail(patient_id: int):
     latest_heatmap_url = ""
     latest_pdf_ready = False
     if latest_report:
-        latest_image_url = db_path_to_url(latest_report.get("image_path"))
+        latest_image_url = db_path_to_url(latest_report.get("image_path"), latest_report["report_id"])
         if latest_report.get("heatmap_path"):
-            latest_heatmap_url = db_path_to_url(latest_report.get("heatmap_path"))
+            latest_heatmap_url = db_path_to_url(latest_report.get("heatmap_path"), latest_report["report_id"])
         latest_pdf_ready = latest_report["model_used"]
 
     # Derive history from the same valid examinations as the selected report.
@@ -1200,6 +1153,8 @@ def patient_detail(patient_id: int):
 def regenerate_report(report_id: int):
     """Rebuild the PDF for an existing report."""
     report = get_report(report_id)
+    if report:
+        access.audit(request.endpoint, report["patient_id"], report_id)
     if report is None:
         flash("Report not found.", "danger")
         return redirect(url_for("dashboard"))
@@ -1255,6 +1210,8 @@ def _build_report_pdf(report: dict) -> str | None:
 def download_report(report_id: int):
     """Download the generated PDF report."""
     report = get_report(report_id)
+    if report:
+        access.audit(request.endpoint, report["patient_id"], report_id)
     if report is None:
         abort(404)
     if not normalize_report(report)["model_used"]:
@@ -1290,17 +1247,22 @@ def download_report(report_id: int):
 @app.route("/files/<subdir>/<filename>")
 @login_required
 def serve_file(subdir: str, filename: str):
-    """Serve files — tries Supabase Storage signed URL first, then local fallback."""
-    from flask import Response, redirect as flask_redirect
-    safe_filename = secure_filename(filename)
-    if subdir not in {"uploads", "heatmaps", "reports", "simulations", "placeholder"}:
+    """Bind each artifact to an authorized report before accessing storage or disk."""
+    from flask import Response
+    report_id = request.args.get("report_id", type=int)
+    report = get_report(report_id) if report_id else None
+    if not report or filename != secure_filename(filename):
         abort(404)
-
-    # Graphs are regenerated from current records and must be served locally first.
-    if subdir == "reports" and safe_filename.startswith("progression_"):
-        graph = BASE_DIR / "reports" / safe_filename
-        if graph.is_file():
-            return send_file(str(graph))
+    expected = {
+        "uploads": Path(report.get("image_path") or "").name,
+        "heatmaps": Path(report.get("heatmap_path") or "").name,
+        "simulations": simulation_filename_for_image(report.get("image_path")),
+        "reports": f"lime_{report_id}.png",
+    }
+    if expected.get(subdir) != filename:
+        abort(404)
+    access.audit("file_" + subdir, report["patient_id"], report_id)
+    safe_filename = filename
 
     # Supabase Storage bucket mapping
     bucket_map = {
@@ -1310,10 +1272,11 @@ def serve_file(subdir: str, filename: str):
         "simulations": BUCKET_REPORTS,
     }
     bucket = bucket_map.get(subdir)
-    if bucket:
-        signed = get_signed_url(bucket, f"{subdir}/{safe_filename}")
-        if signed:
-            return flask_redirect(signed)
+    if bucket and subdir != "reports":
+        local = {"uploads": UPLOAD_DIR, "heatmaps": HEATMAP_DIR, "simulations": SIMULATION_DIR}
+        restored = resolve_artifact(f"{bucket}/{subdir}/{filename}", local[subdir])
+        if restored:
+            return send_file(str(restored))
 
     # Only search the requested artifact category, never every private directory.
     directories = {

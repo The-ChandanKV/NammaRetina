@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Team access{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Team access</h1>
+  <a class="btn btn-primary" href="{{ url_for('register') }}">Add account</a>
+</div>
+<section class="card">
+  <h2>Care team</h2>
+  <p>Doctors can open assigned patients. Administrators can open every patient in this organization.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Account</th><th>Role</th><th>Status</th><th>Access controls</th></tr></thead>
+      <tbody>
+      {% for member in members %}
+        <tr>
+          <td>{{ member.username }}<br><small>{{ member.user_id }}</small></td>
+          <td>{{ member.role }}</td>
+          <td>{{ 'Active' if member.active else 'Inactive' }}</td>
+          <td>
+            {% if member.user_id != session.user_id %}
+            <form method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="member" value="{{ member.user_id }}">
+              <button class="btn btn-sm" name="action" value="{{ 'deactivate' if member.active else 'activate' }}">{{ 'Deactivate' if member.active else 'Approve' }}</button>
+              <button class="btn btn-sm" name="action" value="{{ 'doctor' if member.role == 'admin' else 'admin' }}" data-role-change>Make {{ 'doctor' if member.role == 'admin' else 'admin' }}</button>
+            </form>
+            {% else %}Your account{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="card">
+  <h2>Assign a patient</h2>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="field"><label for="patient_id">Patient ID</label><input id="patient_id" type="number" min="1" name="patient_id" required></div>
+    <div class="field"><label for="member">Assigned doctor</label>
+      <select name="member" id="member">
+        <option value="">Administrators only</option>
+        {% for member in members if member.active and member.role == 'doctor' %}
+          <option value="{{ member.user_id }}">{{ member.username }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button class="btn btn-primary" name="action" value="assign">Save assignment</button>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ csp_nonce }}">
+document.querySelectorAll('[data-role-change]').forEach(button => {
+  button.addEventListener('click', event => {
+    if (!confirm('Change this account role?')) event.preventDefault();
+  });
+});
+</script>
+{% endblock %}

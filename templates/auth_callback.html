@@ -6,7 +6,7 @@
   <p class="muted">The sign-in response did not contain a valid authorization code. Return to sign-in to create a secure session.</p>
   <a class="btn btn-primary" href="{{ url_for('signin') }}">Return to sign-in</a>
 </div></div>
-<script>
+<script nonce="{{ csp_nonce }}">
 // Remove obsolete token fragments without copying secrets into URLs or requests.
 if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
 </script>

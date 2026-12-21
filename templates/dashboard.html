@@ -11,8 +11,8 @@
 </div>
 
 <div class="grid grid-4" style="margin-bottom:1.25rem">
-  <div class="card stat"><div class="num">{{ stats.patients }}</div><div class="lbl">Total patients</div></div>
-  <div class="card stat"><div class="num">{{ stats.reports }}</div><div class="lbl">Total screenings</div></div>
+  <div class="card stat"><div class="num">{{ stats.patients }}</div><div class="lbl">Patients on page</div></div>
+  <div class="card stat"><div class="num">{{ stats.reports }}</div><div class="lbl">Screenings on page</div></div>
   <div class="card stat"><div class="num" style="color:var(--sev-4)">{{ stats.high_risk }}</div><div class="lbl">Severe / proliferative</div></div>
   <div class="card stat"><div class="num" style="color:var(--sev-2)">{{ stats.worsened }}</div><div class="lbl">Patients requiring review</div></div>
 </div>
@@ -21,7 +21,7 @@
 <div class="card" id="patients">
   <h3>Recent Patient Records</h3>
   <div class="toolbar">
-    <input id="search" type="search" placeholder="Search patients by name or ID…">
+    <input id="search" type="search" placeholder="Search this page by name or ID…">
     <select id="sevFilter" aria-label="Filter by severity">
       <option value="">All severities</option>
       {% for k, v in dr_classes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
@@ -58,10 +58,11 @@
   <a class="btn btn-primary" href="{{ url_for('index') }}">New Screening</a>
 </div>
 {% endif %}
+{% include 'partials/pages.html' %}
 {% endblock %}
 
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 const s = document.getElementById('search'), f = document.getElementById('sevFilter');
 function apply() {
   if (!s) return;

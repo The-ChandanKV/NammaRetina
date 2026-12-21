@@ -29,7 +29,7 @@
 {% with messages = get_flashed_messages(with_categories=true) %}
 {% for category, message in messages %}
 <div class="flash flash-{{ category }}" role="alert"><span>{{ message }}</span>
-    <button type="button" aria-label="Dismiss" onclick="this.parentElement.remove()">&times;</button></div>
+    <button type="button" aria-label="Dismiss" data-dismiss>&times;</button></div>
 {% endfor %}
 {% endwith %}
 
@@ -40,7 +40,7 @@
     </div>
   </div>
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   var btn = document.getElementById('sidebar-toggle');
   var backdrop = document.getElementById('sidebar-backdrop');
@@ -66,6 +66,11 @@
 </main>
 <footer class="site-footer">NammaRetina — AI-assisted decision support only; not a substitute for clinical judgement.</footer>
 {% endif %}
+<script nonce="{{ csp_nonce }}">
+document.querySelectorAll('[data-dismiss]').forEach(button => {
+  button.addEventListener('click', () => button.parentElement.remove());
+});
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

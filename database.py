@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from flask import has_request_context, session
 from dotenv import load_dotenv
 from supabase import create_client, Client, ClientOptions
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -109,7 +110,7 @@ def init_db(*args, **kwargs) -> str:
     _reject_local_db(kwargs.get("db_path", args[0] if args else None))
     try:
         sb = _get_sb()
-        sb.table("patients").select("patient_id").limit(0).execute()
+        sb.table("visible_patients").select("patient_id,org_id,viewer_id").limit(0).execute()
         logger.info("Supabase connection verified.")
         return "supabase"
     except Exception as exc:
@@ -118,6 +119,40 @@ def init_db(*args, **kwargs) -> str:
 
 
 # ── Patients ──────────────────────────────────────────────────────────────────
+
+def visible(table):
+    """All web reads use the database's active membership and assignment views."""
+    if not has_request_context():
+        return _get_sb().table(table).select("*")
+    return (_get_sb().table("visible_" + table).select("*")
+            .eq("viewer_id", session["user_id"]).eq("org_id", session["org_id"]))
+
+
+def organization_fields():
+    if has_request_context():
+        return {"org_id": session["org_id"]}
+    return {"org_id": int(os.environ["NAMMA_ORG_ID"])}
+
+
+def directory_page(table, page, size=25):
+    key = {"patients": "patient_id", "reports": "report_id"}[table]
+    offset = (page - 1) * size
+    rows = visible(table).order(key, desc=True).range(offset, offset + size).execute().data
+    return rows[:size], len(rows) > size
+
+
+def reports_for_page(ids):
+    if not ids:
+        return []
+    return _fetch_all(visible("reports").in_("patient_id", ids).order("report_id"))
+
+
+def patients_for_page(ids):
+    if not ids:
+        return {}
+    rows = visible("patients").in_("patient_id", ids).execute().data
+    return {row["patient_id"]: row for row in rows}
+
 
 def add_patient(
     name: str,
@@ -133,6 +168,8 @@ def add_patient(
         "patients",
         "patient_id",
         {
+            **organization_fields(),
+            "assigned_doctor_id": session["user_id"] if has_request_context() and session["role"] == "doctor" else None,
             "name": name.strip(),
             "age": age,
             "gender": gender.strip(),
@@ -145,10 +182,8 @@ def add_patient(
 def get_patient(patient_id: int, db_path=None) -> Optional[dict]:
     """Fetch a single patient by patient_id. Returns a dict or None."""
     _reject_local_db(db_path)
-    sb = _get_sb()
     result = (
-        sb.table("patients")
-        .select("*")
+        visible("patients")
         .eq("patient_id", patient_id)
         .limit(1)
         .execute()
@@ -178,6 +213,7 @@ def add_report(
         "reports",
         "report_id",
         {
+            **organization_fields(),
             "patient_id": patient_id,
             "image_path": image_path,
             "severity": severity,
@@ -193,10 +229,8 @@ def add_report(
 
 def get_report(report_id: int) -> Optional[dict]:
     """Fetch a single report by report_id."""
-    sb = _get_sb()
     result = (
-        sb.table("reports")
-        .select("*")
+        visible("reports")
         .eq("report_id", report_id)
         .limit(1)
         .execute()
@@ -207,16 +241,17 @@ def get_report(report_id: int) -> Optional[dict]:
 def update_report_llm_summary(report_id: int, llm_summary: str) -> None:
     """Update the llm_summary field of an existing report."""
     sb = _get_sb()
-    sb.table("reports").update({"llm_summary": llm_summary}).eq("report_id", report_id).execute()
+    query = sb.table("reports").update({"llm_summary": llm_summary}).eq("report_id", report_id)
+    if has_request_context():
+        query = query.eq("org_id", session["org_id"])
+    query.execute()
 
 
 def get_reports_for_patient(patient_id: int, db_path=None) -> list[dict]:
     """Get all reports for the patient in chronological order."""
     _reject_local_db(db_path)
-    sb = _get_sb()
     query = (
-        sb.table("reports")
-        .select("*")
+        visible("reports")
         .eq("patient_id", patient_id)
         .order("date", desc=False)
         .order("report_id", desc=False)
@@ -226,14 +261,12 @@ def get_reports_for_patient(patient_id: int, db_path=None) -> list[dict]:
 
 def get_all_patients_with_reports() -> list[dict]:
     """Fetch all patients, newest first."""
-    sb = _get_sb()
-    return _fetch_all(sb.table("patients").select("*").order("patient_id", desc=True))
+    return _fetch_all(visible("patients").order("patient_id", desc=True))
 
 
 def get_all_reports() -> list[dict]:
     """Fetch all reports, newest first."""
-    sb = _get_sb()
-    return _fetch_all(sb.table("reports").select("*").order("report_id", desc=True))
+    return _fetch_all(visible("reports").order("report_id", desc=True))
 
 
 # ── Progression ───────────────────────────────────────────────────────────────
@@ -255,6 +288,7 @@ def add_progression_record(
         "progression",
         "progression_id",
         {
+            **organization_fields(),
             "patient_id": patient_id,
             "previous_severity": previous_severity,
             "current_severity": current_severity,
@@ -269,6 +303,8 @@ def get_progression_history(patient_id: int, db_path=None) -> list[dict]:
     """Get the progression history for a patient, oldest first."""
     _reject_local_db(db_path)
     sb = _get_sb()
+    if has_request_context() and not get_patient(patient_id):
+        return []
     query = (
         sb.table("progression")
         .select("*")
@@ -276,6 +312,8 @@ def get_progression_history(patient_id: int, db_path=None) -> list[dict]:
         .order("date", desc=False)
         .order("progression_id", desc=False)
     )
+    if has_request_context():
+        query = query.eq("org_id", session["org_id"])
     return _fetch_all(query)
 
 
@@ -313,6 +351,7 @@ def create_user(username: str, password: str, email: str, role: str = "doctor", 
     sb.table("user_roles").insert(
         {
             "user_id": user_id,
+            **organization_fields(),
             "username": username.strip(),
             "role": role,
         }
@@ -341,24 +380,16 @@ def verify_user(email: str, password: str, db_path=None) -> Optional[dict]:
 
     user_id = auth_resp.user.id
 
-    # Fetch username + role from user_roles
-    sb = _get_sb()
-    role_row = (
-        sb.table("user_roles")
-        .select("username, role")
-        .eq("user_id", user_id)
-        .limit(1)
-        .execute()
-    )
-    if not role_row.data:
-        return None
+    return active_member(user_id)
 
-    return {
-        "user_id": user_id,
-        "username": role_row.data[0]["username"],
-        "role": role_row.data[0]["role"],
-        "email": email.strip().lower(),
-    }
+
+def active_member(user_id):
+    rows = (_get_sb().table("user_roles")
+            .select("user_id,username,role,org_id,session_version")
+            .eq("user_id", user_id).eq("active", True).limit(2).execute().data)
+    if len(rows) == 1 and rows[0]["role"] in {"admin", "doctor"}:
+        return rows[0]
+    return None
 
 
 def get_user_by_username(username: str, db_path=None) -> Optional[dict]:
@@ -414,145 +445,11 @@ def get_user_from_access_token(access_token: str):
     return user_resp.user if user_resp else None
 
 
-def _find_provisioned_role_for_email(email: str) -> Optional[dict]:
-    """Return username/role if an administrator already created this email."""
-    email_norm = (email or "").strip().lower()
-    if not email_norm:
+def approved_sso_user(user):
+    """Only Supabase may link identities. Never copy privileges between UUIDs."""
+    if not user.email or not getattr(user, "email_confirmed_at", None):
         return None
-    sb = _get_sb()
-    page = 1
-    per_page = 200
-    while page <= 20:
-        try:
-            response = sb.auth.admin.list_users(page=page, per_page=per_page)
-        except TypeError:
-            response = sb.auth.admin.list_users()
-        users = getattr(response, "users", None)
-        if users is None and isinstance(response, list):
-            users = response
-        users = users or []
-        for auth_user in users:
-            auth_email = (getattr(auth_user, "email", None) or "").strip().lower()
-            if auth_email != email_norm:
-                continue
-            auth_id = str(getattr(auth_user, "id", "") or "")
-            if not auth_id:
-                continue
-            role_row = (
-                sb.table("user_roles")
-                .select("username, role")
-                .eq("user_id", auth_id)
-                .limit(1)
-                .execute()
-            )
-            if role_row.data:
-                return {
-                    "username": role_row.data[0]["username"],
-                    "role": role_row.data[0]["role"],
-                    "source_user_id": auth_id,
-                }
-        if len(users) < per_page:
-            break
-        page += 1
-    return None
-
-
-def get_or_create_sso_user(
-    user_id: str,
-    email: str,
-    full_name: Optional[str] = None,
-) -> dict:
-    """
-    Ensure an SSO authenticated user has an entry in user_roles.
-    Returns a dict with user_id, username, role, email.
-
-    Google sign-in is seamless:
-    - first account becomes admin
-    - later Google accounts are auto-provisioned as doctor
-    - if an admin already created the same email, reuse that username/role
-    """
-    sb = _get_sb()
-    email_norm = email.strip().lower() if email else ""
-    role_row = (
-        sb.table("user_roles")
-        .select("user_id, username, role")
-        .eq("user_id", user_id)
-        .limit(1)
-        .execute()
-    )
-    if role_row.data:
-        return {
-            "user_id": user_id,
-            "username": role_row.data[0]["username"],
-            "role": role_row.data[0]["role"],
-            "email": email_norm,
-        }
-
-    # Admin pre-created this email (password account). Attach the same role to the Google user id.
-    provisioned = _find_provisioned_role_for_email(email_norm)
-    if provisioned:
-        if provisioned["source_user_id"] != user_id:
-            existing_for_google = (
-                sb.table("user_roles")
-                .select("id")
-                .eq("user_id", user_id)
-                .limit(1)
-                .execute()
-            )
-            if not existing_for_google.data:
-                sb.table("user_roles").insert({
-                    "user_id": user_id,
-                    "username": provisioned["username"],
-                    "role": provisioned["role"],
-                }).execute()
-                logger.info(
-                    "Linked Google SSO user %s to pre-provisioned email role (%s)",
-                    user_id,
-                    email_norm,
-                )
-        return {
-            "user_id": user_id,
-            "username": provisioned["username"],
-            "role": provisioned["role"],
-            "email": email_norm,
-        }
-
-    # First Google/user account becomes admin; everyone else is a doctor.
-    role = "admin" if count_users() == 0 else "doctor"
-
-    # Derive unique display username
-    raw_name = (full_name or (email_norm.split("@")[0] if email_norm else "Doctor")).strip()
-    cleaned_name = "".join(c for c in raw_name if c.isalnum() or c in (" ", "_", "-")).strip() or "Doctor"
-    username = cleaned_name
-
-    counter = 1
-    while True:
-        existing = (
-            sb.table("user_roles")
-            .select("id")
-            .ilike("username", username)
-            .limit(1)
-            .execute()
-        )
-        if not existing.data:
-            break
-        counter += 1
-        username = f"{cleaned_name} {counter}"
-
-    sb.table("user_roles").insert({
-        "user_id": user_id,
-        "username": username,
-        "role": role,
-    }).execute()
-
-    logger.info("Created new SSO user role entry: %s (%s, %s)", username, role, user_id)
-
-    return {
-        "user_id": user_id,
-        "username": username,
-        "role": role,
-        "email": email_norm,
-    }
+    return active_member(str(user.id))
 
 
 # ── Supabase Storage helpers ──────────────────────────────────────────────────
@@ -561,7 +458,7 @@ BUCKET_IMAGES   = "retinal-images"
 BUCKET_HEATMAPS = "heatmaps"
 BUCKET_REPORTS  = "reports"
 
-SIGNED_URL_EXPIRY = 3600  # 1 hour
+SIGNED_URL_EXPIRY = 60
 
 
 def upload_file(local_path: str, bucket: str, remote_path: str) -> str:
@@ -766,6 +663,8 @@ class _FakeResult:
 def get_connection(db_path=None):
     """Return a pseudo-connection that routes SQL to Supabase."""
     _reject_local_db(db_path)
+    if has_request_context():
+        raise RuntimeError("Use scoped repositories for web requests")
     return _SupabasePseudoConn(_get_sb())
 
 

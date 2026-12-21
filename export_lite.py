@@ -36,12 +36,13 @@ def export(output):
     head = {"bn_scale": scale, "bn_offset": beta - mean * scale,
             "dense_kernel": kernel, "dense_bias": bias, "output_kernel": output_kernel}
 
-    combined = tf.keras.Model(model.input, {"probabilities": model.output,
-                                          "feature_maps": conv.output})
+    probability_tensor, = tf.nest.flatten(model.output)
+    combined = tf.keras.Model(model.input, [probability_tensor, conv.output])
 
     @tf.function(input_signature=[tf.TensorSpec((1, 224, 224, 3), tf.float32, name="image")])
     def serve(image):
-        return combined(image, training=False)
+        probabilities, feature_maps = combined(image, training=False)
+        return {"probabilities": probabilities, "feature_maps": feature_maps}
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as saved:
@@ -57,10 +58,10 @@ def export(output):
     output.with_suffix(".json").write_text(json.dumps(manifest), encoding="utf-8")
     lite = LiteModel(output, config.MODEL_SHA256)
     feature_model = tf.keras.Model(model.input, conv.output)
-    classifier_head = tf.keras.Model(conv.output, model.output)
+    classifier_head = tf.keras.Model(conv.output, probability_tensor)
     rng = np.random.default_rng(42)
     sample = rng.uniform(-1, 1, size=(1, 224, 224, 3)).astype(np.float32)
-    reference = np.asarray(model(sample, training=False))
+    reference = np.asarray(tf.nest.flatten(model(sample, training=False))[0])
     np.testing.assert_allclose(lite(sample), reference, rtol=1e-3, atol=1e-4)
     features = feature_model(sample, training=False)
     for target in range(5):

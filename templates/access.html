@@ -23,7 +23,9 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="member" value="{{ member.user_id }}">
               <button class="btn btn-sm" name="action" value="{{ 'deactivate' if member.active else 'activate' }}">{{ 'Deactivate' if member.active else 'Approve' }}</button>
+              {% if member.active %}
               <button class="btn btn-sm" name="action" value="{{ 'doctor' if member.role == 'admin' else 'admin' }}" data-role-change>Make {{ 'doctor' if member.role == 'admin' else 'admin' }}</button>
+              {% endif %}
             </form>
             {% else %}Your account{% endif %}
           </td>

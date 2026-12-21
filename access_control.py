@@ -129,7 +129,13 @@ def manage_access():
         abort(403)
     changes = {"activate": {"active": True}, "deactivate": {"active": False},
                "doctor": {"role": "doctor"}, "admin": {"role": "admin"}}
+    if action in {"doctor", "admin"} and not members[target]["active"]:
+        abort(403)
     if action not in changes:
         abort(400)
     audit(action, subject_id=target)
-    sb.table("user_roles").update(changes[action]).eq("org_id", org).eq("user_id", target).execute()
+    query = sb.table("user_roles").update(changes[action]).eq("org_id", org).eq("user_id", target)
+    if action in {"doctor", "admin"}:
+        query = query.eq("active", True)
+    if not query.execute().data:
+        abort(409)

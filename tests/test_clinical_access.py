@@ -75,6 +75,18 @@ class ClinicalAccessTests(unittest.TestCase):
             self.sb.table.return_value.update.assert_called_once_with({"assigned_doctor_id": "other"})
             self.sb.table.return_value.update.return_value.eq.assert_called_once_with("org_id", 2)
 
+    def test_inactive_member_cannot_be_promoted(self):
+        self.member.update(role="admin")
+        with self.client.session_transaction() as cookie:
+            cookie.update(self.member)
+        member = dict(user_id="other", role="doctor", username="Inactive doctor", active=False)
+        with patch.object(access, "team", return_value=[member]):
+            self.assertNotIn(b"Make admin", self.client.get("/admin/access").data)
+            response = self.client.post("/admin/access", data=dict(
+                csrf_token="token", action="admin", member="other"))
+            self.assertEqual(response.status_code, 403)
+            self.sb.table.return_value.update.assert_not_called()
+
     def test_audit_contains_ids_and_no_form_contents(self):
         with web.app.test_request_context("/upload", method="POST", data={"patient_name": "Private"}):
             web.session.update(self.member)

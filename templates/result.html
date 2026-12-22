@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_gradcam.html" import controls %}
 {% block title %}Report #{{ report.report_id }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/result.css') }}">
@@ -145,11 +146,7 @@
         {% if simulation_url %}<img data-layer="simulation" src="{{ simulation_url }}" alt="Illustrative attention remapping for report {{ report.report_id }}">{% endif %}
       </div>
       {% if image_url and heatmap_url and model_used %}
-      <div class="exam-intensity" hidden>
-        <label for="gradcam-intensity">Heatmap intensity</label>
-        <input id="gradcam-intensity" type="range" min="0" max="100" value="62">
-        <output for="gradcam-intensity">62%</output>
-      </div>
+      {{ controls('gradcam-intensity') }}
       {% endif %}
       {% else %}<p class="exam-placeholder">{{ icon('eye') }} No scan available</p>{% endif %}
       <div class="exam-caption" aria-live="polite">

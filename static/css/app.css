@@ -358,6 +358,10 @@ tbody tr:hover { background: #F8FBFC; }
   width: 112px; height: 112px; object-fit: cover; border-radius: 14px; border: 1px solid var(--border);
 }
 
+.heatmap-preview img.gradcam-preview, .thumb.gradcam-preview {
+  object-fit: contain; background: #090e10; border: 0; border-radius: 6px;
+}
+
 /* Auth extras */
 .sso-btn {
   display: flex; align-items: center; justify-content: center; gap: .75rem; width: 100%;

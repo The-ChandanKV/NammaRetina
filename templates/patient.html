@@ -99,7 +99,7 @@
     {% if latest_heatmap_url or latest_image_url %}
     <div class="heatmap-preview">
       {% if latest_heatmap_url %}
-      <img src="{{ latest_heatmap_url }}" alt="Grad-CAM heatmap for latest examination">
+      <img class="gradcam-preview" src="{{ latest_heatmap_url }}" alt="Grad-CAM heatmap for latest examination">
       {% elif latest_image_url %}
       <img src="{{ latest_image_url }}" alt="Latest retinal examination">
       {% endif %}
@@ -146,7 +146,7 @@
     <tr>
       <td>#{{ r.report_id }}</td><td>{{ r.date }}</td><td>{{ r.eye or 'Unspecified' }}</td>
       <td>{% if r.image_path %}<a href="{{ url_for('result', report_id=r.report_id) }}"><img class="thumb" src="{{ r.image_path|file_url(r.report_id) }}" alt="Scan" loading="lazy"></a>{% else %}<span class="muted">Unavailable</span>{% endif %}</td>
-      <td>{% if r.heatmap_path %}<a href="{{ url_for('result', report_id=r.report_id) }}"><img class="thumb" src="{{ r.heatmap_path|file_url(r.report_id) }}" alt="Heatmap" loading="lazy"></a>{% else %}<span class="muted">Unavailable</span>{% endif %}</td>
+      <td>{% if r.heatmap_path %}<a href="{{ url_for('result', report_id=r.report_id) }}"><img class="thumb gradcam-preview" src="{{ r.heatmap_path|file_url(r.report_id) }}" alt="Heatmap" loading="lazy"></a>{% else %}<span class="muted">Unavailable</span>{% endif %}</td>
       <td><span class="sev sev-{{ r.severity }}">{{ dr_classes.get(r.severity, 'Unknown') if r.confidence and r.confidence > 0 else 'Analysis unavailable' }}</span></td>
       <td>{% if r.confidence and r.confidence > 0 %}{{ '%.1f'|format(r.confidence_pct) }}%{% else %}<span class="muted">N/A</span>{% endif %}</td>
       <td style="max-width:280px">{{ r.recommendation }}</td>

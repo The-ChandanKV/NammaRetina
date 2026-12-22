@@ -1,4 +1,4 @@
-/* Loaded only on the individual examination route. */
+/* Shared by individual reports and their AI explanations. */
 .workspace { background:#fff; padding:clamp(20px,2.2vw,40px) clamp(28px,4vw,76px); }
 .workspace-inner { width:min(1180px,100%); }
 .exam {
@@ -83,7 +83,18 @@
 .interactive .exam-stage img { position:absolute; inset:0; height:100%; }
 .exam-placeholder { display:flex; flex-direction:column; gap:14px; align-items:center; justify-content:center; background:#eff4f4; color:var(--ink-soft); }
 .exam-placeholder svg { width:32px; height:32px; }
-.exam-intensity { margin-top:10px; gap:14px; }
+.exam-intensity { margin-top:12px; flex-wrap:wrap; gap:8px 14px; }
+.exam-intensity input { flex:1; width:0; }
+.exam-intensity output { min-width:4ch; text-align:right; }
+.exam-intensity .heat-key {
+  flex-basis:100%; display:flex; align-items:center; gap:10px;
+  font-size:.78rem; color:var(--ink-soft);
+}
+.exam-intensity .heat-key::before {
+  content:""; order:1; flex:1; height:7px; border-radius:6px;
+  background:linear-gradient(90deg,#000080,#0000ff 12.5%,#00ffff 37.5%,#ffff00 62.5%,#ff0000 87.5%,#800000);
+}
+.exam-intensity .heat-key span { order:2; }
 .exam-intensity label,.exam-intensity output { color:var(--ink-soft); font-size:.86rem; font-weight:500; margin:0; white-space:nowrap; }
 .exam-intensity input { accent-color:var(--teal); min-width:40px; cursor:pointer; padding:0; height:26px; box-shadow:none; }
 .exam-caption p { margin-top:10px; }

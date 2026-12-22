@@ -513,6 +513,28 @@ class RegressionTests(unittest.TestCase):
         self.assertNotIn(b"<script>alert", response.data)
         self.assertEqual(sim.call_args.args[1][0]["status"], "Initial")
 
+    def test_gradcam_presentation_matches_in_report_and_explanation(self):
+        self.login()
+        self.report.update(heatmap_path="heatmaps/heatmaps/heat.png")
+        self.patch(web, "get_report", return_value=self.report)
+        self.patch(web, "get_patient", return_value=self.patient)
+        self.patch(web, "get_reports_for_patient", return_value=[self.report])
+        self.patch(web, "resolve_artifact", side_effect=lambda path, folder: None if folder == web.REPORT_DIR else path)
+        self.patch(web, "ensure_simulation_for_report", return_value=None)
+        self.patch(web, "restore_lime", return_value=None)
+        self.patch(web, "explain_prediction", return_value={
+            "prob_chart": [], "saliency": {}, "lesions": {}, "channel": {},
+        })
+        for route in ("/result/7", "/xai/7"):
+            with self.subTest(route=route):
+                page = self.client.get(route)
+                self.assertEqual(page.status_code, 200)
+                self.assertIn(b'/files/heatmaps/heat.png?report_id=7', page.data)
+                self.assertIn(b'type="range" min="0" max="100" value="100"', page.data)
+                self.assertIn(b'>100%</output>', page.data)
+                self.assertEqual(page.data.count(b'Weaker response'), 1)
+                self.assertEqual(page.data.count(b'Stronger response'), 1)
+
     def test_patient_and_examination_share_latest_result_and_status(self):
         self.login()
         self.patch(web, "get_patient", return_value=self.patient)

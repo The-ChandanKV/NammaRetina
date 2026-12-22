@@ -1,0 +1,9 @@
+{# The stored image is already blended. Show it without a second fade. #}
+{% macro controls(id) %}
+<div class="exam-intensity" hidden>
+  <label for="{{ id }}">Heatmap opacity</label>
+  <input id="{{ id }}" type="range" min="0" max="100" value="100">
+  <output for="{{ id }}">100%</output>
+  <div class="heat-key">Weaker response <span>Stronger response</span></div>
+</div>
+{% endmacro %}

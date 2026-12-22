@@ -10,6 +10,7 @@ Clinical web reads use assignment-scoped views. Offline tools use service creden
 from __future__ import annotations
 
 import datetime
+import httpx
 import logging
 import os
 from pathlib import Path
@@ -48,7 +49,15 @@ def _get_sb() -> Client:
                 "SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in .env "
                 "before starting the application."
             )
-        _sb = create_client(url, key, options=ClientOptions(postgrest_client_timeout=10))
+        # Concurrent image requests must not share a single HTTP/2 stream pool.
+        # Use short-lived HTTP/1.1 connections and never replay ambiguous writes.
+        transport = httpx.Client(
+            http2=False, timeout=10,
+            limits=httpx.Limits(max_connections=12, max_keepalive_connections=4, keepalive_expiry=2),
+        )
+        _sb = create_client(url, key, options=ClientOptions(
+            postgrest_client_timeout=10, httpx_client=transport,
+        ))
     return _sb
 
 

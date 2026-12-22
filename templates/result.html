@@ -1,161 +1,246 @@
 {% extends "base.html" %}
 {% block title %}Report #{{ report.report_id }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/result.css') }}">
+{% endblock %}
+
+{% macro icon(name) -%}
+{% set paths = {
+  'back':'M20 12H4m7-7-7 7 7 7',
+  'next':'M4 12h16m-7-7 7 7-7 7',
+  'down':'m6 9 6 6 6-6',
+  'download':'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  'more':'M4 12h.2m7.7 0h.2m7.7 0h.2',
+  'calendar':'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16',
+  'eye':'M2 12Q12 -3 22 12Q12 27 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  'history':'M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l3 2',
+  'note':'M6 3h9l4 4v14H6zM9 11h7m-7 4h5',
+  'review':'M14 5H4v15h15v-9M9 15l1-4 9-9 3 3-9 9z',
+  'expand':'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
+  'close':'M5 5l14 14M5 19 19 5',
+  'plus':'M12 5v14M5 12h14'
+} %}
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="{{ 3.5 if name=='more' else 1.7 }}"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}
+
 {% block content %}
-<p class="muted report-breadcrumb"><a href="{{ url_for('dashboard') }}">Dashboard</a> /
-  <a href="{{ url_for('patient_detail', patient_id=patient.patient_id) }}">{{ patient.name }}</a> / Report #{{ report.report_id }}</p>
-<div class="page-head">
-  <div>
-    <p class="page-kicker">Retinal screening report · Format v{{ report_view.format_version }}</p>
-    <h1>Report #{{ report.report_id }}</h1>
-    <p class="page-sub">{{ patient.name }} · {{ report.date or 'Date not recorded' }}</p>
-  </div>
-  <div class="report-actions">
-    <a id="btn-rescan" class="btn" href="{{ url_for('index', patient_id=patient.patient_id) }}">+ Follow-up scan</a>
-    {% if model_used and image_available %}<a id="btn-xai" class="btn" href="{{ url_for('xai_explain', report_id=report.report_id) }}">Explain AI decision</a>{% endif %}
-    {% if model_used %}
-    <a class="btn" href="{{ url_for('reviews', report_id=report.report_id) }}">Review and versions</a>
-    <form method="POST" action="{{ url_for('regenerate_report', report_id=report.report_id) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button id="btn-regen" class="btn" type="submit">Regenerate PDF</button>
-    </form>
-    {% if image_available %}<a class="btn" href="{{ url_for('export_dicom', report_id=report.report_id) }}" title="Secondary Capture with local ID. Verify patient identity before PACS import.">Export DICOM</a>{% endif %}
-    <a id="btn-pdf" class="btn btn-primary" href="{{ url_for('download_report', report_id=report.report_id) }}">Export PDF Report</a>
-    {% endif %}
-  </div>
-</div>
-{% if media_missing %}
-<div class="flash flash-warning" role="alert"><span>The original scan is unavailable in storage. Recorded results remain visible and PDF export includes a missing-image notice. A follow-up scan can create a new complete examination.</span></div>
-{% endif %}
-{% if not model_used %}
-<div class="flash flash-warning" role="alert"><span>No valid model prediction is stored for this examination. No severity, confidence or treatment conclusion can be established from this record.</span></div>
-{% endif %}
-<nav class="report-nav" aria-label="Report sections">
-{% for key, title in report_view.sections %}<a href="#report-{{ key }}">{{ '%02d'|format(loop.index) }} {{ title }}</a>{% endfor %}
-</nav>
-<div class="standard-report">
-  <section class="card" id="report-patient" data-report-section="patient">
-    <h2>01. Patient information</h2>
-    <dl class="kv">
-      <dt>Patient ID</dt><dd>#{{ patient.patient_id }}</dd>
-      <dt>Name</dt><dd>{{ patient.name or 'Not provided' }}</dd>
-      <dt>Age</dt><dd>{{ patient.age if patient.age is not none else 'Not provided' }}</dd>
-      <dt>Gender</dt><dd>{{ patient.gender or 'Not provided' }}</dd>
-      <dt>Diabetes history</dt><dd>{{ patient.diabetes_history or 'Not provided' }}</dd>
-      <dt>Eye</dt><dd>{{ report.eye or 'Unspecified' }}</dd>
-      <dt>Camera</dt><dd>{{ report.camera or 'Unspecified' }}</dd>
-      {% if patient.mrn %}<dt>MRN</dt><dd>{{ patient.mrn }}</dd>{% endif %}
-      <dt>Examination date</dt><dd>{{ report.date or 'Not recorded' }}</dd>
-      <dt>Report ID</dt><dd>#{{ report.report_id }}</dd>
-    </dl>
-  </section>
-  <section class="card" id="report-screening" data-report-section="screening">
-    <h2>02. Screening result</h2>
-    {% with report_summary=report_view %}{% include "partials/report_summary.html" %}{% endwith %}
-    <p class="note">Model confidence is separate from the model's measured accuracy. The recorded change compares predicted grades, not confirmed clinical outcomes.</p>
-  </section>
-  <section class="card" id="report-interpretation" data-report-section="interpretation">
-    <h2>03. Standardized interpretation</h2>
-    {% for item in report_view.interpretation %}
-    <p><strong>{{ item.label }}:</strong> {{ item.text }}</p>
-    {% endfor %}
-  </section>
-  <section class="card" id="report-recommendation" data-report-section="recommendation">
-    <h2>04. Recommendation</h2>
-    <p>{{ report_view.recommendation }}</p>
-    <p class="note">The responsible clinician should confirm the appropriate next step.</p>
-  </section>
-  <section class="card report-wide" id="report-history" data-report-section="history">
-    <h2>05. History through this examination</h2>
-    <p>{{ longitudinal.summary }}</p>
-    <p class="note">Only examinations through report #{{ report.report_id }} are included. This is an observed history, not a clinical forecast.</p>
-    {% if progression %}
-    <div class="table-wrap"><table>
-      <thead><tr><th>Report</th><th>Date</th><th>Grade</th><th>Recorded change</th></tr></thead>
-      <tbody>{% for row in progression %}<tr>
-        <td><a href="{{ url_for('result', report_id=row.report_id) }}">#{{ row.report_id }}</a></td>
-        <td>{{ row.date }}</td><td>{{ dr_classes.get(row.current_severity) }} · {{ row.current_severity }}/4</td>
-        <td><span class="status status-{{ row.status }}">{{ row.status }}</span></td>
-      </tr>{% endfor %}</tbody>
-    </table></div>
-    {% else %}<p class="report-empty">No valid model predictions are available for comparison.</p>{% endif %}
-  </section>
-  <section class="card" id="report-imaging" data-report-section="imaging">
-    <h2>06. Scan and Grad-CAM</h2>
-    <div class="compare">
-      <div><h3>Original retinal scan</h3>
-        {% if image_url %}<div class="img-frame"><img src="{{ image_url }}" alt="Original retinal scan for report {{ report.report_id }}" loading="lazy"></div>
-        {% else %}<p class="report-empty">Original scan unavailable for this examination.</p>{% endif %}
-      </div>
-      <div><h3>Grad-CAM heatmap</h3>
-        {% if heatmap_url %}<div class="img-frame"><img src="{{ heatmap_url }}" alt="Grad-CAM heatmap for report {{ report.report_id }}" loading="lazy"></div>
-        {% else %}<p class="report-empty">Grad-CAM unavailable for this examination.</p>{% endif %}
-      </div>
-    </div>
-    {% if image_url and heatmap_url and model_used %}
-    <div class="gradcam-overlay-block" data-gradcam-overlay>
-      <div class="img-frame gradcam-blend">
-        <img src="{{ image_url }}" alt="Original retinal scan" class="gradcam-base" draggable="false">
-        <img src="{{ heatmap_url }}" alt="Grad-CAM overlay" class="gradcam-heat" id="gradcam-heat" draggable="false" style="opacity:.62">
-        <span class="gradcam-badge">Grad-CAM Overlay</span>
-      </div>
-      <div class="gradcam-controls">
-        <div class="gradcam-mode" role="group" aria-label="Overlay display mode">
-          <button type="button" class="gradcam-mode-btn" data-gradcam-mode="original" aria-pressed="false">Original</button>
-          <button type="button" class="gradcam-mode-btn is-active" data-gradcam-mode="overlay" aria-pressed="true">Grad-CAM Overlay</button>
+<main class="exam" aria-labelledby="exam-title">
+  <header class="exam-bar">
+    <nav aria-label="Breadcrumb">
+      <a href="{{ url_for('reports_list') }}">{{ icon('back') }} Reports</a>
+      <span aria-hidden="true">/</span> Report #{{ report.report_id }}
+    </nav>
+    <div class="exam-tools">
+      {% if model_used %}
+      <a class="exam-download" id="btn-pdf" href="{{ url_for('download_report', report_id=report.report_id) }}" aria-label="Download PDF report">{{ icon('download') }} Download PDF</a>
+      {% endif %}
+      <details class="exam-menu">
+        <summary aria-label="More report actions" title="More report actions">{{ icon('more') }}</summary>
+        <div>
+          <a id="btn-rescan" href="{{ url_for('index', patient_id=patient.patient_id) }}">{{ icon('plus') }} Follow-up scan</a>
+          {% if model_used %}
+          {% if image_available %}<a href="{{ url_for('export_dicom', report_id=report.report_id) }}" title="Verify patient identity before PACS import">{{ icon('download') }} Export DICOM</a>{% endif %}
+          <form method="POST" action="{{ url_for('regenerate_report', report_id=report.report_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button id="btn-regen" type="submit">{{ icon('note') }} Regenerate PDF</button>
+          </form>
+          {% endif %}
         </div>
-        <div class="gradcam-slider-row"><label for="gradcam-intensity">Heatmap intensity</label><output id="gradcam-intensity-value" for="gradcam-intensity">62%</output></div>
-        <input id="gradcam-intensity" class="gradcam-slider" type="range" min="0" max="100" value="62" aria-valuetext="62 percent heatmap intensity">
+      </details>
+    </div>
+  </header>
+
+  <section id="report-patient" data-report-section="patient" class="exam-person">
+    <div>
+      <h1 id="exam-title">{{ patient.name or 'Name not provided' }}</h1>
+      <div class="exam-meta">
+        <a href="{{ url_for('patient_detail', patient_id=patient.patient_id) }}">Patient #{{ patient.patient_id }}</a>
+        {% if patient.age is not none %}<span>{{ patient.age }} yrs</span>{% endif %}
+        {% if patient.gender %}<span>{{ patient.gender }}</span>{% endif %}
       </div>
     </div>
-    {% endif %}
-    <p class="note">Grad-CAM highlights model attention; it does not independently confirm retinal lesions.</p>
+    <div class="exam-visit">
+      <span>{{ icon('calendar') }} {{ report.date or 'Date not recorded' }}</span>
+      <span>{{ icon('eye') }} {{ report.eye ~ ' eye' if report.eye else 'Eye unspecified' }}</span>
+    </div>
+    <details class="exam-details">
+      <summary>Patient details {{ icon('down') }}</summary>
+      <dl>
+        {% if patient.mrn %}<dt>MRN</dt><dd>{{ patient.mrn }}</dd>{% endif %}
+        <dt>Diabetes history</dt><dd>{{ patient.diabetes_history or 'Not provided' }}</dd>
+        <dt>Camera</dt><dd>{{ report.camera or 'Unspecified' }}</dd>
+      </dl>
+    </details>
   </section>
-  <section class="card" id="report-simulation" data-report-section="simulation">
-    <h2>07. Illustrative spatial simulation</h2>
-    <p class="note"><strong>Illustrative spatial simulation — not a clinical forecast</strong></p>
-    {% if simulation_url %}<div class="img-frame"><img src="{{ simulation_url }}" alt="Illustrative attention remapping for report {{ report.report_id }}" loading="lazy"></div>
-    {% else %}<p class="report-empty">Simulation unavailable for this examination. A source scan and usable Grad-CAM are required.</p>{% endif %}
-    <p class="note">{{ simulation_method }}</p>
-    <p class="note">This does not predict future lesions or disease spread.</p>
-  </section>
-  <section class="card report-wide" id="report-supplemental" data-report-section="supplemental">
-    <h2>08. Supplementary AI explanation</h2>
-    {% if report_view.llm_summary %}<div class="explain">{{ report_view.llm_summary }}</div>
-    {% else %}<p class="report-empty">No supplementary AI explanation is stored for this examination.</p>{% endif %}
-    <p class="note">Supplementary AI text is stored narrative and requires clinician review. The standardized interpretation above is based on recorded examination fields.</p>
-  </section>
-</div>
-<p class="note report-disclaimer">{{ report_view.disclaimer }}</p>
+
+  {% if media_missing %}
+  <p role="alert" class="exam-warning">The original scan is unavailable. Recorded results remain visible.{% if model_used %} The PDF includes a missing-image notice.{% endif %}</p>
+  {% endif %}
+  <div class="exam-layout">
+    <div class="exam-finding">
+      <section id="report-screening" data-report-section="screening">
+        <h2 class="exam-kicker">Retinal screening result</h2>
+        {% if model_used %}
+        <p class="exam-grade">{{ severity_label }}{% if severity in (1, 2, 3) %} DR{% endif %}</p>
+        <p class="exam-subtitle">Grade {{ severity }} of 4 · Diabetic retinopathy</p>
+        <ol class="exam-scale" aria-label="Diabetic retinopathy grades">
+          {% for label in ['No DR', 'Mild', 'Moderate', 'Severe', 'Proliferative'] %}
+          <li {% if severity == loop.index0 %}aria-current="true"{% endif %}><b>{{ loop.index0 }}</b>{{ label }}</li>
+          {% endfor %}
+        </ol>
+        <dl class="exam-stats">
+          <div><dt>Model confidence</dt><dd>{{ '%.1f'|format(confidence_pct) }}%</dd></div>
+          <div><dt>Grade change</dt><dd class="status-{{ progression_status }}">{{ 'No prior comparison' if progression_status == 'Initial' else progression_status }}</dd></div>
+        </dl>
+        {% else %}
+        <p class="exam-grade">Analysis unavailable</p>
+        <p role="alert">No valid model prediction is stored for this examination. A grade and confidence score cannot be shown.</p>
+        {% endif %}
+      </section>
+      <details class="exam-reading" id="report-interpretation" data-report-section="interpretation">
+        <summary>How to read this result {{ icon('down') }}</summary>
+        {% for item in report_view.interpretation %}<p>{{ item.text }}</p>{% endfor %}
+      </details>
+      <section id="report-recommendation" data-report-section="recommendation">
+        <h2 class="exam-kicker">Suggested next step</h2>
+        <p class="exam-advice">{{ report_view.recommendation }}</p>
+        {% if model_used %}
+        <p class="exam-note">This is a screening prediction. A clinician should confirm the findings before any care decision.</p>
+        <a class="exam-link" href="{{ url_for('reviews', report_id=report.report_id) }}">{{ icon('review') }} Review and versions {{ icon('next') }}</a>
+        {% else %}
+        <a class="exam-link" href="{{ url_for('index', patient_id=patient.patient_id) }}">Start a follow-up scan {{ icon('next') }}</a>
+        {% endif %}
+      </section>
+    </div>
+
+    <details class="exam-row" id="report-history" data-report-section="history">
+      <summary>{{ icon('history') }} Examination history <small>{{ progression|length }} graded {{ 'scan' if progression|length == 1 else 'scans' }}</small>{{ icon('down') }}</summary>
+      <p>{{ longitudinal.summary }}</p>
+      <p class="exam-note">Only examinations through report #{{ report.report_id }} are included. These changes describe model predictions.</p>
+      {% if progression %}
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Screening history">
+        <table>
+          <thead><tr><th>Report</th><th>Date</th><th>Grade</th><th>Recorded change</th></tr></thead>
+          <tbody>{% for row in progression %}<tr>
+            <td><a href="{{ url_for('result', report_id=row.report_id) }}">#{{ row.report_id }}</a></td>
+            <td>{{ row.date }}</td><td>{{ dr_classes.get(row.current_severity) }} · {{ row.current_severity }}/4</td>
+            <td>{{ row.status }}</td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+      {% else %}<p>No valid model predictions are available for comparison.</p>{% endif %}
+    </details>
+
+    <section class="exam-viewer" id="report-imaging" data-report-section="imaging" aria-label="Retinal images">
+      {% if image_url or heatmap_url %}
+      <div class="exam-modes" role="group" aria-label="Scan view" hidden>
+        {% if image_url %}<button type="button" data-view="original">Original</button>{% endif %}
+        {% if heatmap_url %}<button type="button" data-view="overlay">Grad-CAM</button>{% endif %}
+        {% if simulation_url %}<button type="button" data-view="simulation">Simulation</button>{% endif %}
+        <button type="button" data-zoom aria-label="Expand scan" title="Expand scan">{{ icon('expand') }}</button>
+      </div>
+      <div class="exam-stage" {% if image_url and heatmap_url and model_used %}data-gradcam-overlay{% endif %}>
+        {% if image_url %}<img data-layer="original" src="{{ image_url }}" alt="Original retinal scan for report {{ report.report_id }}">{% endif %}
+        {% if heatmap_url %}<img data-layer="overlay" id="gradcam-heat" src="{{ heatmap_url }}" alt="Grad-CAM heatmap for report {{ report.report_id }}">{% endif %}
+        {% if simulation_url %}<img data-layer="simulation" src="{{ simulation_url }}" alt="Illustrative attention remapping for report {{ report.report_id }}">{% endif %}
+      </div>
+      {% if image_url and heatmap_url and model_used %}
+      <div class="exam-intensity" hidden>
+        <label for="gradcam-intensity">Heatmap intensity</label>
+        <input id="gradcam-intensity" type="range" min="0" max="100" value="62">
+        <output for="gradcam-intensity">62%</output>
+      </div>
+      {% endif %}
+      {% else %}<p class="exam-placeholder">{{ icon('eye') }} No scan available</p>{% endif %}
+      <div class="exam-caption" aria-live="polite">
+        {% if image_url %}<p data-caption="original">Original retinal photograph{% if report.eye %} · {{ report.eye }} eye{% endif %}</p>{% endif %}
+        {% if heatmap_url %}<p data-caption="overlay">Grad-CAM highlights areas that influenced the prediction. It cannot confirm lesions.</p>
+        {% else %}<p>Grad-CAM unavailable for this examination.</p>{% endif %}
+        <div id="report-simulation" data-report-section="simulation" {% if simulation_url %}data-caption="simulation"{% endif %}>
+          {% if simulation_url %}<p><strong>Illustrative simulation only.</strong> This does not predict future lesions or disease spread.</p>
+          <details><summary>How the simulation works {{ icon('down') }}</summary><p>{{ simulation_method }}</p></details>
+          {% else %}<p>Simulation unavailable for this examination.</p>{% endif %}
+        </div>
+      </div>
+      {% if model_used and image_available %}<a class="exam-link" id="btn-xai" href="{{ url_for('xai_explain', report_id=report.report_id) }}">Explain AI decision {{ icon('next') }}</a>{% endif %}
+    </section>
+
+    <details class="exam-row" id="report-supplemental" data-report-section="supplemental">
+      <summary>{{ icon('note') }} Supplementary AI explanation {{ icon('down') }}</summary>
+      {% if report_view.llm_summary %}<p class="exam-narrative">{{ report_view.llm_summary }}</p><p class="exam-note">This stored explanation requires clinician review.</p>
+      {% else %}<p>No supplementary AI explanation is stored for this examination.</p>{% endif %}
+    </details>
+  </div>
+  <p class="exam-disclaimer">{{ report_view.disclaimer }}</p>
+  <dialog aria-label="Expanded scan"><button type="button" aria-label="Close expanded scan">{{ icon('close') }}</button></dialog>
+</main>
 {% endblock %}
 {% block scripts %}
 <script nonce="{{ csp_nonce }}">
-(function () {
-  var root = document.querySelector('[data-gradcam-overlay]');
-  if (!root) return;
-  var heat = root.querySelector('#gradcam-heat');
-  var slider = root.querySelector('#gradcam-intensity');
-  var output = root.querySelector('#gradcam-intensity-value');
-  var buttons = root.querySelectorAll('[data-gradcam-mode]');
-  var mode = 'overlay', intensity = 62;
-  function apply() {
-    var shown = mode === 'original' ? 0 : intensity;
-    heat.style.opacity = String(shown / 100);
-    slider.value = String(shown);
-    slider.setAttribute('aria-valuetext', shown + ' percent heatmap intensity');
-    output.textContent = shown + '%';
-    buttons.forEach(function (button) {
-      var active = button.dataset.gradcamMode === mode;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', String(active));
-    });
-  }
-  buttons.forEach(function (button) { button.addEventListener('click', function () {
-    mode = button.dataset.gradcamMode; apply();
-  }); });
-  slider.addEventListener('input', function () {
-    intensity = Number(slider.value); mode = intensity === 0 ? 'original' : 'overlay'; apply();
+(() => {
+  const page = document.querySelector('.exam');
+  const menu = page.querySelector('.exam-menu');
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target)) menu.open = false;
   });
-  apply();
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.open) {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }
+  });
+  const viewer = page.querySelector('.exam-viewer');
+  const modes = viewer.querySelector('.exam-modes');
+  const layers = viewer.querySelectorAll('[data-layer]');
+  const slider = viewer.querySelector('input');
+  const heat = viewer.querySelector('#gradcam-heat');
+  const select = mode => {
+    modes.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === mode));
+    layers.forEach(img => img.hidden = img.dataset.layer !== mode &&
+      !(mode === 'overlay' && slider && img.dataset.layer === 'original'));
+    viewer.querySelectorAll('[data-caption]').forEach(c => c.hidden = c.dataset.caption !== mode);
+    if (slider) slider.parentElement.hidden = mode !== 'overlay';
+  };
+  if (modes) {
+    modes.hidden = false;
+    viewer.classList.add('interactive');
+    modes.querySelectorAll('[data-view]').forEach(button => button.onclick = () => select(button.dataset.view));
+    select(layers[0].dataset.layer);
+    if (slider) {
+      slider.oninput = () => {
+        heat.style.opacity = slider.value / 100;
+        viewer.querySelector('output').textContent = slider.value + '%';
+      };
+      slider.oninput();
+    }
+    const dialog = page.querySelector('dialog');
+    const zoom = modes.querySelector('[data-zoom]');
+    zoom.onclick = () => {
+      dialog.append(viewer);
+      zoom.hidden = true;
+      dialog.showModal();
+    };
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.onclose = () => {
+      page.querySelector('#report-supplemental').before(viewer);
+      zoom.hidden = false;
+      zoom.focus();
+    };
+  }
+  // Make legacy section bookmarks useful even when the target starts collapsed.
+  function showSection() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target || !page.contains(target) || !target.hasAttribute('data-report-section')) return;
+    if (target.matches('details')) target.open = true;
+    if (target.id === 'report-simulation' && target.dataset.caption) {
+      select('simulation');
+      viewer.scrollIntoView();
+    } else {
+      target.scrollIntoView();
+    }
+  }
+  window.addEventListener('hashchange', showSection);
+  showSection();
 })();
 </script>
 {% endblock %}

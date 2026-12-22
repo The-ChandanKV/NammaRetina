@@ -1,465 +1,234 @@
 {% extends "base.html" %}
-{% block title %}XAI · Report #{{ report.report_id }}{% endblock %}
+{% block title %}Explain AI decision · Report #{{ report.report_id }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/result.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/xai.css') }}">
+{% endblock %}
+
+{% macro icon(path) -%}
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="{{ path }}"/></svg>
+{%- endmacro %}
+{% macro row(title, path) %}
+<details class="exam-row">
+  <summary>{{ icon(path) }}{{ title }}{{ icon('m6 9 6 6 6-6') }}</summary>
+  {{ caller() }}
+</details>
+{% endmacro %}
+
 {% block content %}
-
-<style>
-/* ─── XAI Page Styles ───────────────────────────────────────────── */
-.xai-hero {
-  background: #fff;
-  border: 1px solid var(--border);
-  border-radius: 1.25rem;
-  padding: 1.6rem 1.8rem;
-  margin-bottom: 1.25rem;
-  position: relative;
-  overflow: hidden;
-  box-shadow: var(--shadow);
-}
-.xai-hero::before {
-  content: "";
-  position: absolute; inset: 0;
-  background: radial-gradient(circle at 85% 20%, rgba(0,159,145,.12) 0%, transparent 55%);
-  pointer-events: none;
-}
-.xai-hero h1 { margin: 0 0 .4rem; font-size: 1.55rem; color: var(--text); }
-.xai-hero p { margin: 0; color: var(--muted); font-size: .93rem; }
-.xai-badge {
-  display: inline-flex; align-items: center; gap: .4rem;
-  background: var(--accent-soft); border: 1px solid rgba(0,159,145,.25);
-  border-radius: 2rem; padding: .3rem .9rem; font-size: .78rem; font-weight: 700;
-  color: var(--accent); margin-bottom: .8rem;
-}
-
-.xai-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
-@media (max-width: 840px) { .xai-grid { grid-template-columns: 1fr; } }
-
-.xai-card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: .85rem;
-  padding: 1.4rem 1.6rem;
-}
-.xai-card h3 {
-  margin: 0 0 1rem;
-  font-size: 1rem;
-  display: flex; align-items: center; gap: .5rem;
-  color: var(--text);
-}
-.xai-card h3 .icon { font-size: 1.1rem; }
-
-/* Probability bars */
-.prob-row { margin-bottom: .55rem; }
-.prob-label { font-size: .82rem; display: flex; justify-content: space-between; margin-bottom: .2rem; color: var(--muted); }
-.prob-label span:first-child { color: var(--text); font-weight: 500; }
-.prob-bar { height: 10px; border-radius: 5px; background: #E8EEF4; overflow: hidden; }
-.prob-fill {
-  height: 100%; border-radius: 5px;
-  background: linear-gradient(90deg, #009F91, #06B6D4);
-  transition: width .6s ease;
-}
-.prob-fill.predicted { background: linear-gradient(90deg, #F59E0B, #EF4444); }
-
-/* Feature importance bars */
-.fi-row { margin-bottom: .65rem; }
-.fi-label { font-size: .81rem; display: flex; justify-content: space-between; margin-bottom: .22rem; }
-.fi-bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
-.fi-fill {
-  height: 100%; border-radius: 4px;
-  background: linear-gradient(90deg, #009F91, #06B6D4);
-  transition: width .7s ease;
-}
-
-/* Decomposition bars */
-.dec-row { margin-bottom: .8rem; }
-.dec-header { display: flex; justify-content: space-between; font-size: .84rem; margin-bottom: .18rem; }
-.dec-factor { font-weight: 600; color: var(--text); }
-.dec-pct { color: #009F91; font-weight: 700; }
-.dec-desc { font-size: .77rem; color: var(--muted); margin-bottom: .28rem; }
-.dec-bar { height: 7px; border-radius: 4px; background: var(--border); overflow: hidden; }
-.dec-fill {
-  height: 100%; border-radius: 4px;
-  background: linear-gradient(90deg, #009F91, #0D9488);
-}
-
-/* Lesion cards */
-.lesion-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-.lesion-item {
-  background: rgba(255,255,255,.04);
-  border: 1px solid var(--border);
-  border-radius: .6rem;
-  padding: .8rem 1rem;
-}
-.lesion-item .lesion-name { font-size: .8rem; color: var(--muted); margin-bottom: .25rem; }
-.lesion-item .lesion-status {
-  font-size: .95rem; font-weight: 700;
-  display: flex; align-items: center; gap: .35rem;
-}
-.lesion-item .lesion-status.detected { color: #f87171; }
-.lesion-item .lesion-status.not-detected { color: #4ade80; }
-.lesion-conf { font-size: .75rem; color: var(--muted); margin-top: .18rem; }
-
-/* Counterfactuals */
-.cf-list { list-style: none; padding: 0; margin: 0; }
-.cf-list li {
-  padding: .65rem .9rem;
-  border-left: 3px solid #009F91;
-  background: rgba(124,58,237,.08);
-  border-radius: 0 .5rem .5rem 0;
-  font-size: .87rem;
-  margin-bottom: .6rem;
-  line-height: 1.5;
-}
-
-/* Image comparison */
-.xai-img-row { display: flex; gap: 1rem; flex-wrap: wrap; }
-.xai-img-wrap { flex: 1; min-width: 140px; }
-.xai-img-wrap img {
-  width: 100%; border-radius: .5rem;
-  border: 1px solid var(--border);
-  display: block;
-}
-.xai-img-caption { font-size: .75rem; color: var(--muted); text-align: center; margin-top: .3rem; }
-
-/* Channel stats table */
-.ch-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
-.ch-table th { color: var(--muted); font-weight: 500; text-align: left; padding: .3rem .4rem; border-bottom: 1px solid var(--border); }
-.ch-table td { padding: .35rem .4rem; }
-.ch-r { color: #f87171; font-weight: 600; }
-.ch-g { color: #4ade80; font-weight: 600; }
-.ch-b { color: #60a5fa; font-weight: 600; }
-
-/* Narrative */
-.xai-narrative { line-height: 1.75; font-size: .9rem; }
-.xai-narrative p { margin: 0 0 .9rem; }
-.xai-narrative em { color: #009F91; font-style: normal; font-weight: 600; }
-
-/* Breadcrumb */
-.xai-breadcrumb { font-size: .84rem; color: var(--muted); margin-bottom: 1.2rem; }
-.xai-breadcrumb a { color: var(--accent); text-decoration: none; }
-.xai-breadcrumb a:hover { text-decoration: underline; }
-
-/* Section divider */
-.xai-section-title {
-  font-size: .7rem; font-weight: 700; letter-spacing: .12em;
-  text-transform: uppercase; color: var(--muted);
-  margin: 1.6rem 0 .8rem;
-}
-
-/* Mini gauge */
-.conf-gauge-wrap { display: flex; align-items: center; gap: 1rem; }
-.conf-gauge-arc { position: relative; width: 80px; height: 44px; overflow: hidden; flex-shrink: 0; }
-.conf-gauge-arc svg { position: absolute; top: 0; left: 0; }
-.conf-val { font-size: 1.4rem; font-weight: 800; color: #009F91; }
-.conf-label-sm { font-size: .75rem; color: var(--muted); }
-</style>
-
-<div class="xai-breadcrumb">
-  <a href="{{ url_for('dashboard') }}">Dashboard</a> /
-  <a href="{{ url_for('patient_detail', patient_id=patient.patient_id) }}">{{ patient.name }}</a> /
-  <a href="{{ url_for('result', report_id=report.report_id) }}">Report #{{ report.report_id }}</a> /
-  <strong style="color:var(--text)">XAI Explanation</strong>
-</div>
-
-<!-- Hero -->
-<div class="xai-hero">
-  <div class="xai-badge">Explainable AI · Grad-CAM + genuine LIME</div>
-  <h1 class="gradient-text">Retinal Image Analysis</h1>
-  <p>Target class: <strong>{{ severity_label }}</strong> (stage {{ severity }}/4).
-     Grad-CAM and LIME explain the same predicted class. Highlighted regions are not confirmed lesions.</p>
-</div>
-
-<div class="xai-card" style="margin-bottom:1.2rem">
-  <h3>Understanding the AI Decision</h3>
-  <div class="xai-grid">
+{% set grade = severity_label ~ (' DR' if severity in [1,2,3] else '') %}
+<main class="exam explanation">
+  <nav class="exam-bar" aria-label="Report navigation">
+    <a href="{{ url_for('result', report_id=report.report_id) }}">{{ icon('M20 12H4m7-7-7 7 7 7') }} Report #{{ report.report_id }}</a>
+    <a href="{{ url_for('patient_detail', patient_id=patient.patient_id) }}">{{ patient.name }}</a>
+  </nav>
+  <header class="exam-person">
     <div>
-      <p style="margin:0 0 .35rem;font-weight:700;color:var(--text)">Grad-CAM</p>
-      <p class="note" style="margin:0">Highlights spatial regions associated with the model's class-specific activations.</p>
+      <h1>Understanding the AI decision</h1>
+      <p class="exam-meta">AI prediction <strong>{{ grade }}</strong><span>Model score {{ confidence_pct }}%</span></p>
     </div>
-    <div>
-      <p style="margin:0 0 .35rem;font-weight:700;color:var(--text)">LIME</p>
-      <p class="note" style="margin:0">Estimates the local influence of image regions by perturbing superpixels and observing changes in model predictions.</p>
-    </div>
-  </div>
-  <p class="note" style="margin-top:.9rem">Agreement between the two methods does not establish diagnostic correctness.</p>
-</div>
+    <div class="exam-visit">{{ report.date or '' }}{% if report.eye %} · {{ report.eye }} eye{% endif %}</div>
+  </header>
 
-<div class="xai-card" style="margin-bottom:1.2rem">
-  <h3>Explanation panels · target class {{ severity_label }}</h3>
-  <div class="xai-img-row">
-    <div class="xai-img-wrap">
-      <img src="{{ image_url }}" alt="Original retinal scan" loading="lazy">
-      <div class="xai-img-caption">Panel 1 · Original Retinal Image</div>
-    </div>
-    <div class="xai-img-wrap">
-      {% if heatmap_url %}
-      <div style="position:relative">
-        <img src="{{ image_url }}" alt="" aria-hidden="true" style="width:100%;border-radius:.5rem;display:block">
-        <img id="xai-gradcam-heat" src="{{ heatmap_url }}" alt="Grad-CAM overlay" loading="lazy"
-             style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:.5rem;opacity:.62;mix-blend-mode:multiply">
+  <div class="exam-layout">
+    <section class="exam-viewer" aria-label="Compare scan views">
+      <div class="exam-modes" role="group" aria-label="Scan view" hidden>
+        <button data-view="original">Original</button>
+        <button data-view="gradcam">Grad-CAM</button>
+        <button data-view="lime">LIME</button>
+        <button data-zoom aria-label="Expand scan" title="Expand scan">{{ icon('M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6') }}</button>
       </div>
-      {% else %}
-      <img src="{{ image_url }}" alt="Grad-CAM unavailable" loading="lazy">
-      {% endif %}
-      <div class="xai-img-caption">Panel 2 · Grad-CAM Explanation</div>
-      {% if heatmap_url %}
-      <label class="note" style="display:flex;align-items:center;gap:.5rem;margin-top:.45rem">
-        Heatmap opacity
-        <input id="xai-gradcam-opacity" type="range" min="0" max="100" value="62" style="flex:1">
-      </label>
-      {% endif %}
-    </div>
-    <div class="xai-img-wrap">
-      {% if lime_url %}
-      <img src="{{ lime_url }}" alt="LIME superpixel explanation" loading="lazy">
-      <div class="xai-img-caption">Panel 3 · LIME Explanation</div>
-      {% if lime %}
-      <p class="note" style="margin-top:.45rem">
-        Surrogate fidelity R²={{ lime.fidelity_r2 }} · {{ lime.n_samples }} perturbations ·
-        {% if lime.segmentation %}{{ lime.segmentation }} regions ·{% endif %}
-        teal = positive contribution, red = negative. {{ lime.disclaimer }}
-      </p>
-      {% endif %}
-      {% else %}
-      <div style="border:1px dashed var(--border);border-radius:.5rem;padding:1.2rem;min-height:140px">
-        <p class="note" style="margin:0 0 .75rem">Genuine LIME is generated on demand (batched model inference). It is not run on every page load.</p>
-        <form method="POST" action="{{ url_for('generate_lime', report_id=report.report_id) }}">
+      <div class="exam-stage">
+        <img data-layer="original" src="{{ image_url }}" alt="Original retinal scan">
+        {% if heatmap_url %}<img data-layer="gradcam" src="{{ heatmap_url }}" alt="Grad-CAM heatmap over the retinal scan">{% endif %}
+        {% if lime_url %}<img data-layer="lime" src="{{ lime_url }}" alt="LIME estimate of regions supporting or opposing {{ grade }}">{% endif %}
+      </div>
+      <div class="exam-intensity" hidden>
+        <label for="heat-opacity">Heatmap opacity</label>
+        <input id="heat-opacity" type="range" min="0" max="100" value="100">
+        <output for="heat-opacity">100%</output>
+      </div>
+      <p class="exam-note" role="status"></p>
+    </section>
+    <div class="exam-finding" aria-live="polite">
+      <section data-guide="original">
+        <p class="exam-kicker">Original scan</p>
+        <h2 class="exam-grade">What did the model see?</h2>
+        <p>This is the retinal photograph before any highlights were added. The model used this scan to choose a diabetic retinopathy (DR) grade.</p>
+        <p>Choose <strong>Grad-CAM</strong> to see where the model responded most, or <strong>LIME</strong> to explore how different areas affected the score.</p>
+      </section>
+      <section data-guide="gradcam">
+        <p class="exam-kicker">Grad-CAM · Heatmap</p>
+        <h2 class="exam-grade">Where did the model focus?</h2>
+        <p>Grad-CAM shows which areas drew the strongest response for <strong>{{ grade }}</strong>.</p>
+        {% if heatmap_url %}
+        <div class="heat-key">Weaker response <span>Stronger response</span></div>
+        <p class="exam-note">Look for warm colours, then lower the opacity to see the scan underneath. The colours show model response. They cannot tell you how severe the disease is.</p>
+        {% else %}<p>No heatmap was saved for this report.</p>{% endif %}
+      </section>
+      <section data-guide="lime">
+        <p class="exam-kicker">LIME · Region test</p>
+        <h2 class="exam-grade">Which areas changed the score?</h2>
+        <p>LIME hides different parts of the scan and checks how the score changes. It estimates what each visible area contributed to <strong>{{ grade }}</strong>.</p>
+        {% if lime_url %}
+        <ul class="lime-key">
+          <li><b>+</b> Teal areas supported this grade.</li>
+          <li><b>−</b> Red areas counted against it.</li>
+        </ul>
+        <details class="exam-reading">
+          <summary>How was this estimate made? {{ icon('m6 9 6 6 6-6') }}</summary>
+          <p>LIME tested {{ lime.n_samples }} versions of this scan{% if lime.n_segments %} using {{ lime.n_segments }} regions{% endif %}{% if lime.segmentation %} ({{ lime.segmentation }}){% endif %}. It fitted a simpler model to those scores.</p>
+          {% if lime.fidelity_r2 is number %}<p>Fit (R²) was {{ lime.fidelity_r2 }}. Closer to 1 means a closer match on these tests. This tells you how closely LIME followed the model. It cannot establish diagnostic accuracy.</p>{% endif %}
+        </details>
+        {% else %}
+        <form method="POST" action="{{ url_for('generate_lime', report_id=report.report_id) }}#lime">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="n_samples" value="{{ lime_samples }}">
-          <button class="btn btn-primary" type="submit">Generate LIME for {{ severity_label }}</button>
+          <button type="submit">Generate LIME</button>
+          <p class="exam-note">This runs {{ lime_samples }} tests on the scan and may take a moment.</p>
         </form>
-      </div>
-      <div class="xai-img-caption">Panel 3 · LIME Explanation</div>
-      {% endif %}
+        {% endif %}
+      </section>
+      <p class="caution">These views explain a model prediction. Only a clinician can confirm a diagnosis.</p>
     </div>
+    <dialog aria-label="Expanded scan"><button aria-label="Close expanded scan">{{ icon('M5 5l14 14M5 19 19 5') }}</button></dialog>
   </div>
-</div>
+
+  {% call row('How did the other grades score?', 'M4 4v16h16M9 15v-4m5 4V5m5 10V8') %}
+    <p>The model scores five grades of diabetic retinopathy (DR). The highest score determines the predicted grade. These scores cannot tell you the chance of having DR.</p>
+    {% for item in xai.prob_chart %}
+    <div class="score {{ 'selected' if item.is_predicted }}">
+      {{ item.label }}<span><i style="width:{{ item.prob }}%"></i></span>{{ item.prob }}%
+    </div>
+    {% else %}<p class="exam-note">Individual grade scores were not recorded for this report.</p>{% endfor %}
+  {% endcall %}
+
+  {% call row('Why might the two maps look different?', 'M4 3h12v12H4zM9 18v3h12V9h-2') %}
+    <p>Grad-CAM shows a broad response across the scan. LIME tests small patches on a resized copy, so its boundaries can look more angular. A red area means a strong response on Grad-CAM and an estimated decrease in the score on LIME.</p>
+    <p class="exam-note">The maps answer different questions. Even if both highlight the same area, that alone cannot confirm a lesion or the grade.</p>
+  {% endcall %}
+
+  {% call row('Which regions were brightest?', 'M3 3h18v18H3zM3 12h18M12 3v18') %}
+    {% set regions = xai.saliency %}
+    {% if regions.overlay_b64 %}
+    <div class="measure">
+      <img src="{{ regions.overlay_b64 }}" alt="Regions ranked by relative brightness" loading="lazy">
+      <div>
+        <p>This separate check ranks {{ regions.n_segments }} patches by brightness using the saved heatmap when available, or the green channel of the scan otherwise. The brightest patch sets the scale at 100%. Brightness alone tells us nothing about how the grade would change.</p>
+        <table>
+          <thead><tr><th>Rank</th><th>Brightness</th><th>Image area</th></tr></thead>
+          <tbody>{% for region in regions.top_regions[:5] %}<tr><td>{{ region.rank }}</td><td>{{ region.score }}%</td><td>{{ region.area_pct }}%</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </div>
+    {% else %}<p>Region measurements are unavailable.</p>{% endif %}
+  {% endcall %}
+
+  {% call row('What patterns did the image checks flag?', 'M2 12Q12 -3 22 12Q12 27 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0') %}
+    {% set checks = xai.lesions %}
+    {% if checks.annotated_b64 %}
+    <div class="measure">
+      <img src="{{ checks.annotated_b64 }}" alt="Colour-based outlines of potential patterns and optic disc" loading="lazy">
+      <div>
+        <p>Separate rules look for colour and shape patterns. They can miss changes or flag healthy tissue. These flags and scores cannot confirm or rule out disease and do not explain the model’s grade.</p>
+        <dl>
+          {% for key, label in [('microaneurysms','Microaneurysms'),('haemorrhages','Haemorrhages'),('exudates','Exudates'),('optic_disc','Optic disc'),('neovascularisation','New vessel growth')] %}
+          {% set value = checks[key] %}
+          <dt>{{ label }}</dt>
+          <dd>{{ ('Located' if key=='optic_disc' else 'Flagged') if value.detected else ('Unlocated' if key=='optic_disc' else 'No flag') }}{% if value.detected and value.count is number %} ({{ value.count }}){% endif %}
+          {% if key=='neovascularisation' %} · Complexity {{ (value.score*100)|round(1) }}%{% elif value.detected %} · Rule score {{ (value.confidence*100)|round(1) }}%{% endif %}</dd>
+          {% endfor %}
+        </dl>
+      </div>
+    </div>
+    {% else %}<p>Pattern checks are unavailable.</p>{% endif %}
+  {% endcall %}
+
+  {% call row('Colour and contrast measurements', 'M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4v4m5 2v4M7 16v4') %}
+    {% set channel = xai.channel %}
+    {% if channel.feature_importance %}
+    <p>These measurements describe pixels in the scan. They do not measure how much each colour influenced the prediction.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Colour</th><th>Mean</th><th>Std. dev.</th><th>Contrast</th><th>Range</th></tr></thead>
+        <tbody>{% for name, c in [('Red',channel.r),('Green',channel.g),('Blue',channel.b)] %}
+          <tr><td>{{ name }}</td><td>{{ c.mean }}</td><td>{{ c.std }}</td><td>{{ c.contrast }}</td><td>{{ c.min }}–{{ c.max }}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+    <div class="metrics">
+      <dl>
+        <dt>Green contrast</dt><dd>{{ channel.derived.vessel_contrast }}</dd>
+        <dt>Red to green ratio</dt><dd>{{ channel.derived.haemorrhage_indicator }}</dd>
+        <dt>Bright pixel fraction</dt><dd>{{ channel.derived.exudate_score }}</dd>
+        <dt>Darkness</dt><dd>{{ channel.derived.darkness_score }}</dd>
+      </dl>
+      <dl>{% for name, value in channel.feature_importance.items() %}<dt>{{ name }} (scaled)</dt><dd>{{ (value*100)|round(1) }}%</dd>{% endfor %}</dl>
+    </div>
+    {% else %}<p>Colour measurements are unavailable.</p>{% endif %}
+  {% endcall %}
+</main>
+{% endblock %}
+
+{% block scripts %}
 <script nonce="{{ csp_nonce }}">
-(function () {
-  var heat = document.getElementById("xai-gradcam-heat");
-  var slider = document.getElementById("xai-gradcam-opacity");
-  if (!heat || !slider) return;
-  slider.addEventListener("input", function () {
-    heat.style.opacity = String((Number(slider.value) || 0) / 100);
+(() => {
+  const page = document.querySelector('.explanation');
+  const viewer = page.querySelector('.exam-viewer');
+  const modes = viewer.querySelector('.exam-modes');
+  const buttons = modes.querySelectorAll('[data-view]');
+  const layers = viewer.querySelectorAll('img');
+  const slider = viewer.querySelector('input');
+  const dialog = page.querySelector('dialog');
+  const zoom = modes.querySelector('[data-zoom]');
+  const form = page.querySelector('form');
+  let current = location.hash === '#lime' ? 'lime' : 'gradcam';
+
+  function show(view) {
+    current = view;
+    const target = viewer.querySelector('[data-layer="' + view + '"]');
+    const unavailable = !target || (target.complete && !target.naturalWidth);
+    const active = unavailable ? 'original' : view;
+    for (const button of buttons) button.setAttribute('aria-pressed', button.dataset.view === view);
+    for (const guide of page.querySelectorAll('[data-guide]')) guide.hidden = guide.dataset.guide !== view;
+    for (const layer of layers) {
+      layer.hidden = layer.dataset.layer !== active && !(active === 'gradcam' && layer.dataset.layer === 'original');
+      if (layer.dataset.layer === 'gradcam') layer.style.opacity = slider.value / 100;
+    }
+    viewer.querySelector('.exam-intensity').hidden = active !== 'gradcam';
+    viewer.querySelector('output').value = slider.value + '%';
+    viewer.querySelector('[role=status]').textContent = unavailable
+      ? (view === 'original' ? 'Scan unavailable.' : 'Showing the original scan. ' + (target ? 'The overlay could not load.' : ''))
+      : '';
+  }
+  for (const layer of layers) layer.addEventListener('error', () => show(current));
+  for (const button of buttons) button.addEventListener('click', () => show(button.dataset.view));
+  slider.addEventListener('input', () => show(current));
+  zoom.addEventListener('click', () => {
+    dialog.append(viewer);
+    zoom.hidden = true;
+    dialog.showModal();
   });
+  dialog.querySelector('button').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    page.querySelector('.exam-layout').prepend(viewer);
+    zoom.hidden = false;
+    zoom.focus();
+  });
+  if (form) {
+    const submit = form.querySelector('button');
+    form.addEventListener('submit', () => {
+      submit.disabled = true;
+      submit.textContent = 'Generating LIME…';
+    });
+    window.addEventListener('pageshow', () => {
+      submit.disabled = false;
+      submit.textContent = 'Generate LIME';
+    });
+  }
+  page.classList.add('interactive');
+  modes.hidden = false;
+  show(current);
 })();
 </script>
-
-<!-- ── Narrative (full width) ── -->
-<div class="xai-card" style="margin-bottom:1.2rem">
-  <h3><span class="icon">📋</span> Analysis Summary</h3>
-  <div class="xai-narrative">{{ xai.narrative | safe }}</div>
-</div>
-
-<div class="xai-grid">
-
-  <!-- LEFT column -->
-  <div style="display:flex;flex-direction:column;gap:1.2rem">
-
-    <!-- Prediction probabilities -->
-    <div class="xai-card">
-      <h3><span class="icon">📊</span> Prediction Probabilities</h3>
-      <div class="conf-gauge-wrap" style="margin-bottom:1.2rem">
-        <div>
-          <div class="conf-val">{{ confidence_pct }}%</div>
-          <div class="conf-label-sm">confidence for {{ severity_label }}</div>
-        </div>
-        <div style="flex:1">
-          <div style="height:8px;border-radius:4px;background:var(--border);overflow:hidden">
-            <div style="height:100%;width:{{ confidence_pct }}%;background:linear-gradient(90deg,#f59e0b,#ef4444);border-radius:4px;transition:width .6s"></div>
-          </div>
-        </div>
-      </div>
-      {% if not xai.prob_chart %}<p class="muted">Per-class model scores were not recorded for this report.</p>{% endif %}
-      {% for cls in xai.prob_chart %}
-      <div class="prob-row">
-        <div class="prob-label">
-          <span>{{ cls.label }}{% if cls.is_predicted %} ★{% endif %}</span>
-          <span>{{ cls.prob }}%</span>
-        </div>
-        <div class="prob-bar">
-          <div class="prob-fill {{ 'predicted' if cls.is_predicted }}" style="width:{{ cls.prob }}%"></div>
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-
-    <!-- Feature importance -->
-    <div class="xai-card">
-      <h3><span class="icon">📈</span> Image Feature Measurements</h3>
-      <p style="font-size:.8rem;color:var(--muted);margin:0 0 1rem">Normalized image measurements derived from colour channels; these are not model feature contributions.</p>
-      {% for name, val in xai.channel.feature_importance.items() %}
-      <div class="fi-row">
-        <div class="fi-label">
-          <span>{{ name }}</span>
-          <span style="color:#60a5fa">{{ (val * 100) | round(1) }}%</span>
-        </div>
-        <div class="fi-bar">
-          <div class="fi-fill" style="width:{{ (val * 100) | round(1) }}%"></div>
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-
-  </div>
-
-  <!-- RIGHT column -->
-  <div style="display:flex;flex-direction:column;gap:1.2rem">
-
-    <!-- Heatmap-ranked regions (not LIME) -->
-    <div class="xai-card">
-      <h3><span class="icon">🗺️</span> Heatmap-ranked regions (not LIME)</h3>
-      <p style="font-size:.8rem;color:var(--muted);margin:0 0 .9rem">
-        Legacy view: image partitioned into <strong>{{ xai.saliency.n_segments }}</strong> regions and ranked by Grad-CAM intensity.
-        This is <strong>not</strong> a perturbation-based LIME surrogate. Use Panel 3 above for genuine LIME.
-      </p>
-      <div class="xai-img-row">
-        <div class="xai-img-wrap">
-          <img src="{{ image_url }}" alt="Original retinal scan" loading="lazy">
-          <div class="xai-img-caption">Original Scan</div>
-        </div>
-        <div class="xai-img-wrap">
-          {% if xai.saliency.overlay_b64 %}
-          <img src="{{ xai.saliency.overlay_b64 }}" alt="Saliency overlay" loading="lazy">
-          {% else %}
-          <img src="{{ heatmap_url }}" alt="Grad-CAM fallback" loading="lazy">
-          {% endif %}
-          <div class="xai-img-caption">Saliency Regions</div>
-        </div>
-      </div>
-      {% if xai.saliency.top_regions %}
-      <div style="margin-top:.9rem">
-        <div style="font-size:.78rem;color:var(--muted);margin-bottom:.4rem">Top influential regions:</div>
-        <div style="display:flex;flex-wrap:wrap;gap:.4rem">
-          {% for r in xai.saliency.top_regions[:5] %}
-          <span style="background:rgba(124,58,237,.18);border:1px solid rgba(124,58,237,.35);border-radius:1rem;padding:.18rem .65rem;font-size:.76rem;color:#c4b5fd">
-            #{{ r.rank }} · {{ r.score }}% activation · {{ r.area_pct }}% area
-          </span>
-          {% endfor %}
-        </div>
-      </div>
-      {% endif %}
-    </div>
-
-    <!-- Lesion detection -->
-    <div class="xai-card">
-      <h3><span class="icon">🔎</span> Lesion & Biomarker Detection</h3>
-      <p style="font-size:.8rem;color:var(--muted);margin:0 0 .9rem">Classical computer-vision analysis of DR biomarkers.</p>
-      {% if xai.lesions.annotated_b64 %}
-      <div style="margin-bottom:.9rem">
-        <img src="{{ xai.lesions.annotated_b64 }}" alt="Annotated lesion map" style="width:100%;border-radius:.5rem;border:1px solid var(--border)">
-        <div class="xai-img-caption">Red=Haemorrhages · Cyan=Exudates · Orange=Optic Disc</div>
-      </div>
-      {% endif %}
-      <div class="lesion-grid">
-        <div class="lesion-item">
-          <div class="lesion-name">Micro-aneurysms</div>
-          <div class="lesion-status {{ 'detected' if xai.lesions.microaneurysms.detected else 'not-detected' }}">
-            {{ '⚠ Detected' if xai.lesions.microaneurysms.detected else '✓ Not detected' }}
-          </div>
-          {% if xai.lesions.microaneurysms.detected %}
-          <div class="lesion-conf">~{{ xai.lesions.microaneurysms.count }} found · heuristic score {{ (xai.lesions.microaneurysms.confidence*100)|round }}%</div>
-          {% endif %}
-        </div>
-        <div class="lesion-item">
-          <div class="lesion-name">Haemorrhages</div>
-          <div class="lesion-status {{ 'detected' if xai.lesions.haemorrhages.detected else 'not-detected' }}">
-            {{ '⚠ Detected' if xai.lesions.haemorrhages.detected else '✓ Not detected' }}
-          </div>
-          {% if xai.lesions.haemorrhages.detected %}
-          <div class="lesion-conf">~{{ xai.lesions.haemorrhages.count }} regions · heuristic score {{ (xai.lesions.haemorrhages.confidence*100)|round }}%</div>
-          {% endif %}
-        </div>
-        <div class="lesion-item">
-          <div class="lesion-name">Hard Exudates</div>
-          <div class="lesion-status {{ 'detected' if xai.lesions.exudates.detected else 'not-detected' }}">
-            {{ '⚠ Detected' if xai.lesions.exudates.detected else '✓ Not detected' }}
-          </div>
-          {% if xai.lesions.exudates.detected %}
-          <div class="lesion-conf">~{{ xai.lesions.exudates.count }} clusters · heuristic score {{ (xai.lesions.exudates.confidence*100)|round }}%</div>
-          {% endif %}
-        </div>
-        <div class="lesion-item">
-          <div class="lesion-name">Optic Disc</div>
-          <div class="lesion-status {{ 'detected' if xai.lesions.optic_disc.detected else 'not-detected' }}">
-            {{ '✓ Located' if xai.lesions.optic_disc.detected else '? Not located' }}
-          </div>
-          <div class="lesion-conf">heuristic score {{ (xai.lesions.optic_disc.confidence*100)|round }}%</div>
-        </div>
-        <div class="lesion-item" style="grid-column:1/-1">
-          <div class="lesion-name">Neovascularisation (PDR risk)</div>
-          <div class="lesion-status {{ 'detected' if xai.lesions.neovascularisation.detected else 'not-detected' }}">
-            {{ '⚠ Signs present' if xai.lesions.neovascularisation.detected else '✓ No signs' }}
-          </div>
-          <div class="lesion-conf">vessel complexity score {{ (xai.lesions.neovascularisation.score*100)|round }}%</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Colour channel analysis -->
-    <div class="xai-card">
-      <h3><span class="icon">🎨</span> Colour Channel Analysis</h3>
-      <p style="font-size:.8rem;color:var(--muted);margin:0 0 .9rem">R/G/B channel statistics — clinically, green channel best reveals retinal vessels; red indicates haemorrhages.</p>
-      <table class="ch-table">
-        <thead>
-          <tr><th>Channel</th><th>Mean</th><th>Std Dev</th><th>Contrast</th><th>Range</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td class="ch-r">Red</td>
-            <td>{{ xai.channel.r.mean }}</td>
-            <td>{{ xai.channel.r.std }}</td>
-            <td>{{ xai.channel.r.contrast }}</td>
-            <td>{{ xai.channel.r.min }}–{{ xai.channel.r.max }}</td>
-          </tr>
-          <tr>
-            <td class="ch-g">Green</td>
-            <td>{{ xai.channel.g.mean }}</td>
-            <td>{{ xai.channel.g.std }}</td>
-            <td>{{ xai.channel.g.contrast }}</td>
-            <td>{{ xai.channel.g.min }}–{{ xai.channel.g.max }}</td>
-          </tr>
-          <tr>
-            <td class="ch-b">Blue</td>
-            <td>{{ xai.channel.b.mean }}</td>
-            <td>{{ xai.channel.b.std }}</td>
-            <td>{{ xai.channel.b.contrast }}</td>
-            <td>{{ xai.channel.b.min }}–{{ xai.channel.b.max }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <div style="margin-top:1rem;display:grid;grid-template-columns:1fr 1fr;gap:.6rem">
-        <div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:.5rem;padding:.65rem .85rem">
-          <div style="font-size:.75rem;color:var(--muted)">Vessel Contrast</div>
-          <div style="font-size:1.1rem;font-weight:700;color:#4ade80">{{ xai.channel.derived.vessel_contrast }}</div>
-        </div>
-        <div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:.5rem;padding:.65rem .85rem">
-          <div style="font-size:.75rem;color:var(--muted)">Haemorrhage Indicator</div>
-          <div style="font-size:1.1rem;font-weight:700;color:#f87171">{{ xai.channel.derived.haemorrhage_indicator }}</div>
-        </div>
-        <div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:.5rem;padding:.65rem .85rem">
-          <div style="font-size:.75rem;color:var(--muted)">Exudate Score</div>
-          <div style="font-size:1.1rem;font-weight:700;color:#fbbf24">{{ xai.channel.derived.exudate_score }}</div>
-        </div>
-        <div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:.5rem;padding:.65rem .85rem">
-          <div style="font-size:.75rem;color:var(--muted)">Retinal Darkness</div>
-          <div style="font-size:1.1rem;font-weight:700;color:#60a5fa">{{ xai.channel.derived.darkness_score }}</div>
-        </div>
-      </div>
-    </div>
-
-  </div>
-</div>
-
-<!-- Back links -->
-<div style="margin-top:1.6rem;display:flex;gap:.8rem;flex-wrap:wrap">
-  <a class="btn btn-primary" href="{{ url_for('result', report_id=report.report_id) }}" >← Back to Report</a>
-  <a class="btn" href="{{ url_for('dashboard') }}">Dashboard</a>
-  {% if pdf_exists is defined and pdf_exists %}
-  <a class="btn" href="{{ url_for('download_report', report_id=report.report_id) }}">⬇ Download PDF</a>
-  {% endif %}
-</div>
-
-<div style="margin-top:1.2rem;padding:.9rem 1.2rem;background:rgba(255,193,7,.08);border:1px solid rgba(255,193,7,.25);border-radius:.6rem;font-size:.8rem;color:#fbbf24;line-height:1.6">
-  ⚠ <strong>Disclaimer:</strong> All XAI analyses on this page are generated locally using classical computer-vision and rule-based algorithms. They are decision-support tools only. Lesion detection is approximate and should not replace ophthalmological examination. The AI model and its explanations must be validated by a qualified clinician before any clinical use.
-</div>
-
 {% endblock %}

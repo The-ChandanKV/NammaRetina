@@ -6,13 +6,14 @@ the selected examination, not of the patient's most recent visit.
 
 from __future__ import annotations
 
+import hashlib
 import math
 
 from config import DR_CLASSES
 from progression_analysis import analyse_longitudinal_progression
 from treatment import get_treatment_recommendation
 
-REPORT_FORMAT_VERSION = 4
+REPORT_FORMAT_VERSION = 5
 REPORT_SECTIONS = (
     ("patient", "Patient information"),
     ("screening", "Screening result"),
@@ -20,7 +21,7 @@ REPORT_SECTIONS = (
     ("recommendation", "Recommendation"),
     ("history", "History through this examination"),
     ("imaging", "Scan and Grad-CAM"),
-    ("simulation", "Illustrative spatial simulation"),
+    ("simulation", "LIME and illustrative simulation"),
     ("supplemental", "Supplementary AI explanation"),
 )
 REPORT_DISCLAIMER = (
@@ -68,9 +69,11 @@ def report_order(report: dict) -> tuple[str, int]:
     return str(report.get("date") or "")[:10], int(report.get("report_id") or 0)
 
 
-def pdf_filename(report_id: int, revision=None) -> str:
+def pdf_filename(report_id: int, revision=None, lime_png: bytes | None = None) -> str:
     """Version caches so older PDFs cannot bypass the standardized renderer."""
     suffix = f"_r{int(revision)}" if revision else ""
+    if lime_png:
+        suffix += "_lime_" + hashlib.sha256(lime_png).hexdigest()
     return f"report_{int(report_id)}_v{REPORT_FORMAT_VERSION}{suffix}.pdf"
 
 

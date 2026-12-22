@@ -7,6 +7,7 @@ Central web application wiring together all pipeline components:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import sqlite3
@@ -1280,7 +1281,7 @@ def reviews(report_id):
     if request.method == "POST":
         context = build_report_context(report, patient, get_reports_for_patient(pid))
         with tempfile.TemporaryDirectory() as directory:
-            clinical.sign_report(report, context, lambda ctx: Path(_render_pdf(ctx, directory)))
+            clinical.sign_report(report, context, lambda ctx: Path(_render_pdf(ctx, directory, _pdf_lime(report_id))))
         access.audit("signed", pid, report_id)
         return redirect(url_for("reviews", report_id=report_id))
     return render_template("reviews.html", report=normalize_report(report), patient=patient,
@@ -1310,7 +1311,7 @@ def regenerate_report(report_id: int):
         flash("This record has no model prediction. Please run a new analysis before generating a diagnostic PDF.", "warning")
         return redirect(url_for("result", report_id=report_id))
     try:
-        pdf_path = _build_report_pdf(dict(report))
+        pdf_path = _build_report_pdf(dict(report), lime_png=_pdf_lime(report_id))
         if not pdf_path:
             flash("Could not regenerate PDF for this report.", "danger")
         else:
@@ -1321,7 +1322,21 @@ def regenerate_report(report_id: int):
     return redirect(url_for("result", report_id=report_id))
 
 
-def _build_report_pdf(report: dict) -> str | None:
+def _pdf_lime(report_id: int) -> bytes | None:
+    """Snapshot only this authorized report's saved overlay, without inference."""
+    try:
+        saved = restore_lime(report_id)
+        if saved:
+            png = Path(saved["overlay_path"]).read_bytes()
+            # A concurrent regeneration could have replaced the PNG since restore.
+            if hashlib.sha256(png).hexdigest() == saved["overlay_sha256"]:
+                return png
+    except (KeyError, OSError, ValueError):
+        logger.warning("Saved LIME unavailable for PDF %s", report_id)
+    return None
+
+
+def _build_report_pdf(report: dict, *, lime_png: bytes | None = None) -> str | None:
     """Create (or rebuild) the PDF for a report and persist it to Storage when possible."""
     report = normalize_report(report)
     if not report["model_used"]:
@@ -1330,7 +1345,7 @@ def _build_report_pdf(report: dict) -> str | None:
     if patient is None:
         return None
     context = build_report_context(report, dict(patient), get_reports_for_patient(report["patient_id"]))
-    pdf_path = _render_pdf(context, REPORT_DIR)
+    pdf_path = _render_pdf(context, REPORT_DIR, lime_png)
     try:
         upload_file(pdf_path, BUCKET_REPORTS, f"pdfs/{Path(pdf_path).name}")
     except Exception:
@@ -1338,7 +1353,7 @@ def _build_report_pdf(report: dict) -> str | None:
     return pdf_path
 
 
-def _render_pdf(context, directory):
+def _render_pdf(context, directory, lime_png=None):
     report, patient = context["report"], context["patient"]
     heatmap = resolve_artifact(report.get("heatmap_path"), HEATMAP_DIR)
     image = resolve_artifact(report.get("image_path"), UPLOAD_DIR)
@@ -1354,7 +1369,7 @@ def _render_pdf(context, directory):
         llm_summary=context["llm_summary"], heatmap_path=heatmap,
         image_path=image, simulation_path=str(sim) if sim and sim.exists() else None,
         report_date=str(report.get("date") or ""), output_dir=str(directory),
-        report_context=context,
+        report_context=context, lime_png=lime_png,
     )
 
 
@@ -1370,7 +1385,8 @@ def download_report(report_id: int):
     if not normalize_report(report)["model_used"]:
         flash("This record has no valid model prediction. A diagnostic PDF is unavailable.", "warning")
         return redirect(url_for("result", report_id=report_id))
-    filename = pdf_filename(report_id, report.get("patient_revision"))
+    lime_png = _pdf_lime(report_id)
+    filename = pdf_filename(report_id, report.get("patient_revision"), lime_png)
     pdf_path = Path(REPORT_DIR) / filename
     if not pdf_path.is_file() or not pdf_path.stat().st_size:
         restored = resolve_artifact(f"{BUCKET_REPORTS}/pdfs/{filename}", REPORT_DIR)
@@ -1379,7 +1395,7 @@ def download_report(report_id: int):
 
     if not pdf_path.is_file() or not pdf_path.stat().st_size:
         try:
-            rebuilt = _build_report_pdf(dict(report))
+            rebuilt = _build_report_pdf(dict(report), lime_png=lime_png)
             if rebuilt:
                 pdf_path = Path(rebuilt)
         except Exception:

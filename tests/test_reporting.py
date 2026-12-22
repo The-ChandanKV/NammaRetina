@@ -86,6 +86,24 @@ class ReportingTests(unittest.TestCase):
             self.assertIn(b"/Subtype /Image", data)
             self.assertEqual(list(Path(tmp).glob(".report_*")), [])
 
+    def test_pdf_uses_distinct_image_keys_only_when_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scan = Path(tmp) / "scan.png"
+            Image.new("RGB", (300, 180), "black").save(scan)
+            def uncompressed_doc(*args, **kwargs):
+                return SimpleDocTemplate(*args, **kwargs, pageCompression=0)
+            with patch("report_generator.SimpleDocTemplate", side_effect=uncompressed_doc):
+                full = generate_pdf(7, self.patient, 2, "Moderate", .8, "", "",
+                                    image_path=str(scan), heatmap_path=str(scan), simulation_path=str(scan),
+                                    lime_png=scan.read_bytes(), output_dir=tmp)
+                missing = generate_pdf(7, self.patient, 2, "Moderate", .8, "", "",
+                                       lime_png=b"invalid image", output_dir=tmp)
+            for label in (b"Weaker response", b"Stronger response", b"Teal supports the grade",
+                          b"Red counts against it", b"Lower attention", b"Higher attention"):
+                self.assertIn(label, Path(full).read_bytes())
+                self.assertNotIn(label, Path(missing).read_bytes())
+            self.assertIn(b"Generate LIME", Path(missing).read_bytes())
+
     def test_failed_rebuild_keeps_previous_complete_pdf(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / pdf_filename(7)

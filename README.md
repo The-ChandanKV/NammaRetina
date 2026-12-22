@@ -284,7 +284,10 @@ later reports on the same day, and ignore records without a valid prediction. Pa
 and directory status use the same report-derived history instead of a potentially stale
 Progression row. Stored AI prose is supplementary; the main interpretation uses recorded fields.
 
-PDF format v3 uses `report_<id>_v3.pdf` locally and `reports/pdfs/report_<id>_v3.pdf` in Storage.
+PDF format v5 stores `report_<id>_v5.pdf` locally and under `reports/pdfs/` in Storage.
+The filename includes the patient revision when available and the digest of any saved LIME
+overlay. Generating LIME therefore refreshes the next unsigned download. PDF export never
+runs LIME. Existing signed versions retain their original bytes.
 Opening Export PDF automatically builds this format if it is missing; old PDFs do not need a
 database migration. Regenerate PDF explicitly rebuilds it. Text is escaped and wrapped, images
 preserve their aspect ratio, and complete files replace the cache atomically. Optional AI-text,

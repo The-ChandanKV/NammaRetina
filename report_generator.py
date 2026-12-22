@@ -15,11 +15,112 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, Table, TableStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import CondPageBreak, Flowable, SimpleDocTemplate, Paragraph, Table, TableStyle
 
 from reporting import build_report_context, pdf_filename
 
 logger = logging.getLogger(__name__)
+
+
+# Match the live viewers. Grad-CAM uses JET, simulation uses a different scale,
+# and LIME represents two directions rather than continuous intensity.
+_GRADCAM = ("#000080", "#0000ff", "#00ffff", "#ffff00", "#ff0000", "#800000")
+_SIMULATION = ("#0dcc8c", "#f28c14")
+
+
+def _preview(source, label):
+    """Decode now so a damaged optional image cannot abort document layout."""
+    if source is None:
+        return None
+    try:
+        with Image.open(source) as image:
+            image.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+            stream = BytesIO()
+            # Keep the small LIME region boundaries lossless.
+            if label == "LIME":
+                image.convert("RGB").save(stream, format="PNG")
+            else:
+                image.convert("RGB").save(stream, format="JPEG", quality=93, subsampling=0)
+            stream.seek(0)
+            return ImageReader(stream)
+    except Exception:
+        logger.warning("Could not embed %s", label)
+        return None
+
+
+class _ScanPair(Flowable):
+    """Two full, aspect-preserving scans with labels and keys on the same page."""
+
+    def __init__(self, left, right):
+        super().__init__()
+        self.height = 248
+        self.views = [(label, _preview(source, label), caption)
+                      for label, source, caption in (left, right)]
+
+    def wrap(self, availWidth, availHeight):
+        self.width = availWidth
+        return self.width, self.height
+
+    def _legend(self, label, width):
+        canvas = self.canv
+        canvas.setFillColor(colors.HexColor("#516770"))
+        canvas.setFont("Helvetica", 8)
+        if label == "Original scan":
+            canvas.drawString(0, 38, "Retinal photograph without highlights")
+        elif label == "LIME":
+            for x, colour, symbol, meaning in (
+                (0, "#00775c", "+", "Teal supports the grade"),
+                (width / 2, "#bb3535", "-", "Red counts against it"),
+            ):
+                canvas.setFillColor(colors.HexColor(colour))
+                canvas.circle(x + 5, 41, 5, fill=1, stroke=0)
+                canvas.setFillColor(colors.white)
+                canvas.setFont("Helvetica-Bold", 9)
+                canvas.drawCentredString(x + 5, 38, symbol)
+                canvas.setFillColor(colors.HexColor("#516770"))
+                canvas.setFont("Helvetica", 8)
+                canvas.drawString(x + 13, 38, meaning)
+        else:
+            gradcam = label == "Grad-CAM"
+            canvas.drawString(0, 38, "Weaker response" if gradcam else "Lower attention")
+            canvas.drawRightString(width, 38, "Stronger response" if gradcam else "Higher attention")
+            canvas.saveState()
+            path = canvas.beginPath()
+            path.roundRect(67, 39, width - 139, 4, 2)
+            canvas.clipPath(path, stroke=0)
+            palette = _GRADCAM if gradcam else _SIMULATION
+            canvas.linearGradient(67, 39, width - 72, 39, [colors.HexColor(c) for c in palette],
+                                  positions=[0, .125, .375, .625, .875, 1] if gradcam else None)
+            canvas.restoreState()
+
+    def draw(self):
+        canvas = self.canv
+        width = (self.width - 20) / 2
+        for index, (label, image, caption) in enumerate(self.views):
+            canvas.saveState()
+            canvas.translate(index * (width + 20), 0)
+            canvas.setFillColor(colors.HexColor("#142f35"))
+            canvas.setFont("Helvetica-Bold", 11)
+            canvas.drawString(0, 234, label)
+            if image:
+                canvas.setFillColor(colors.HexColor("#090e10"))
+                canvas.roundRect(0, 54, width, 170, 7, fill=1, stroke=0)
+                canvas.drawImage(image, 0, 54, width, 170, preserveAspectRatio=True, anchor="c")
+                self._legend(label, width)
+            else:
+                canvas.setFillColor(colors.HexColor("#eff4f4"))
+                canvas.roundRect(0, 54, width, 170, 7, fill=1, stroke=0)
+                canvas.setFillColor(colors.HexColor("#516770"))
+                canvas.setFont("Helvetica", 9)
+                canvas.drawCentredString(width / 2, 136, "Image unavailable for this examination.")
+                caption = ("Generate LIME in Explain AI decision, then download the report again."
+                           if label == "LIME" else "No image was available at export.")
+            note = Paragraph(caption, ParagraphStyle("ScanNote", fontName="Helvetica", fontSize=9,
+                             leading=11, textColor=colors.HexColor("#344d53")))
+            _, height = note.wrap(width, 36)
+            note.drawOn(canvas, 0, 29 - height)
+            canvas.restoreState()
 
 
 def generate_pdf(
@@ -28,7 +129,7 @@ def generate_pdf(
     heatmap_path: str | None = None, progression_graph_path: str | None = None,
     simulation_path: str | None = None, report_date: str | None = None,
     output_dir: str | None = None, report_context: dict | None = None,
-    image_path: str | None = None,
+    image_path: str | None = None, lime_png: bytes | None = None,
 ) -> str:
     """Render all eight report sections, including explicit missing-data states.
 
@@ -46,7 +147,7 @@ def generate_pdf(
     patient = context["patient"]
     out_dir = Path(output_dir or Path(__file__).resolve().parent / "reports")
     out_dir.mkdir(parents=True, exist_ok=True)
-    pdf_path = out_dir / pdf_filename(report_id, report.get("patient_revision"))
+    pdf_path = out_dir / pdf_filename(report_id, report.get("patient_revision"), lime_png)
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle("NRTitle", parent=styles["Title"], fontSize=23,
                               textColor=colors.HexColor("#008b80"), alignment=TA_CENTER))
@@ -84,27 +185,6 @@ def generate_pdf(
             ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
         ]))
         elements.append(table)
-
-    def image(path, label):
-        elements.append(text(label))
-        if path and Path(path).is_file():
-            try:
-                # Decode now: corrupt image files must not abort doc.build later.
-                with Image.open(path) as source:
-                    # Embed bounded previews. The original remains available via DICOM.
-                    source.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-                    w, h = source.size
-                    preview = BytesIO()
-                    source.convert("RGB").save(preview, format="JPEG", quality=93, subsampling=0)
-                    preview.seek(0)
-                scale = min(width / w, 60 * mm / h)
-                flow = RLImage(preview, width=w * scale, height=h * scale)
-                flow.hAlign = "CENTER"
-                elements.extend([flow, Spacer(1, 3 * mm)])
-                return
-            except Exception:
-                logger.warning("Could not embed %s", label)
-        elements.append(text("Image unavailable for this examination.", True))
 
     heading("patient")
     data_table([(label, patient.get(key)) for label, key in [
@@ -158,13 +238,20 @@ def generate_pdf(
     else:
         elements.append(text("No valid model predictions are available for comparison."))
     elements.append(text("Only examinations through this report are included. This is an observed history, not a clinical forecast.", True))
+    # Keep the complete comparison together, even after long visit histories.
+    elements.append(CondPageBreak(600))
     heading("imaging")
-    image(image_path, "Original retinal scan")
-    image(heatmap_path, "Grad-CAM heatmap")
-    elements.append(text("Grad-CAM highlights model attention; it does not independently confirm retinal lesions.", True))
+    elements.append(_ScanPair(
+        ("Original scan", image_path, "Compare the scan with the highlighted views to see the underlying detail."),
+        ("Grad-CAM", heatmap_path, "Warm colours show a stronger model response. They cannot confirm lesions or disease severity."),
+    ))
     heading("simulation")
-    image(simulation_path, "Illustrative spatial simulation - not a clinical forecast")
-    elements.append(text("Deterministic Grad-CAM attention remapping. This does not predict future lesions or disease spread.", True))
+    elements.append(_ScanPair(
+        ("LIME", BytesIO(lime_png) if lime_png else None,
+         "LIME estimates how areas of the scan influenced the predicted grade by hiding different regions."),
+        ("Simulation", simulation_path,
+         "<b>Illustrative simulation only.</b> This remaps model attention. It does not predict future lesions or disease spread."),
+    ))
     heading("supplemental")
     elements.append(text(context["llm_summary"] or "No supplementary AI explanation is stored for this examination."))
     elements.append(text("Supplementary AI text is stored narrative and requires clinician review. The standardized interpretation above is based on recorded examination fields.", True))

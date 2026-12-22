@@ -1,5 +1,6 @@
 """Offline regression checks. No Supabase or LLM requests are permitted."""
 
+import hashlib
 import io
 import json
 import os
@@ -388,9 +389,10 @@ class RegressionTests(unittest.TestCase):
 
     def test_pdf_restored_after_restart(self):
         self.login()
+        self.patch(web, "restore_lime", return_value=None)
         self.patch(web, "get_report", return_value=self.report)
         def download(storage, destination):
-            self.assertEqual(storage, "reports/pdfs/report_7_v4.pdf")
+            self.assertEqual(storage, "reports/pdfs/report_7_v5.pdf")
             Path(destination).write_bytes(b"%PDF-offline-test")
             return str(destination)
         self.patch(web, "download_storage_file", side_effect=download)
@@ -410,6 +412,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_regenerated_pdf_is_uploaded(self):
         self.login()
+        self.patch(web, "restore_lime", return_value=None)
         self.patch(web, "get_report", return_value=self.report)
         self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
@@ -421,10 +424,11 @@ class RegressionTests(unittest.TestCase):
         upload = self.patch(web, "upload_file")
         response = self.client.post("/report/7/regenerate", data={"csrf_token": "test-csrf"})
         self.assertEqual(response.location, "/result/7")
-        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v4.pdf")
+        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v5.pdf")
 
     def test_missing_pdf_is_rebuilt_on_download(self):
         self.login()
+        self.patch(web, "restore_lime", return_value=None)
         self.patch(web, "get_report", return_value=self.report)
         self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
@@ -437,7 +441,7 @@ class RegressionTests(unittest.TestCase):
         response = self.client.get("/download/7")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, b"%PDF-rebuilt")
-        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v4.pdf")
+        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v5.pdf")
         response.close()
 
     def test_legacy_placeholder_pdf_and_xai_are_blocked(self):
@@ -576,11 +580,12 @@ class RegressionTests(unittest.TestCase):
 
     def test_old_pdf_cache_is_rebuilt_using_current_format(self):
         self.login()
+        self.patch(web, "restore_lime", return_value=None)
         self.patch(web, "get_report", return_value=self.report)
         self.patch(web, "resolve_artifact", return_value=None)
         (web.REPORT_DIR / "report_7.pdf").write_bytes(b"%PDF-old-format")
         destination = web.REPORT_DIR / pdf_filename(7)
-        def rebuild(report):
+        def rebuild(report, *, lime_png=None):
             destination.write_bytes(b"%PDF-standardized")
             return str(destination)
         build = self.patch(web, "_build_report_pdf", side_effect=rebuild)
@@ -605,8 +610,43 @@ class RegressionTests(unittest.TestCase):
         self.assertIsNone(render.call_args.kwargs["image_path"])
         self.assertNotIn("progression_graph_path", render.call_args.kwargs)
 
+    def test_pdf_tracks_saved_lime_without_rerunning_analysis(self):
+        self.login()
+        self.report.update(patient_revision=3, heatmap_path="heatmaps/heatmaps/heat.png")
+        self.patch(web, "get_report", return_value=self.report)
+        self.patch(web, "get_patient", return_value=self.patient)
+        self.patch(web, "get_reports_for_patient", return_value=[self.report])
+        self.patch(web, "storage_object_exists", return_value=False)
+        self.patch(web, "download_storage_file", side_effect=FileNotFoundError)
+        upload = self.patch(web, "upload_file")
+        inference = self.patch(web, "explain_with_loaded_model")
+        with self.client.get("/download/7") as response:
+            self.assertEqual(response.status_code, 200)
+            initial = response.data
+        self.assertEqual(upload.call_args.args[2], "pdfs/report_7_v5_r3.pdf")
+        overlay = web.REPORT_DIR / "lime_7.png"
+        for colour in ("teal", "red"):
+            Image.new("RGB", (224, 224), colour).save(overlay)
+            png = overlay.read_bytes()
+            metadata = {"method": "lime_superpixel_ridge", "overlay_sha256": hashlib.sha256(png).hexdigest()}
+            overlay.with_suffix(".json").write_text(json.dumps(metadata))
+            with self.client.get("/download/7") as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertNotEqual(response.data, initial)
+                self.assertIn(b"/Width 224", response.data)
+                saved = response.data
+            self.assertEqual(upload.call_args.args[2], "pdfs/" + pdf_filename(7, 3, png))
+            with self.client.get("/download/7") as repeat:
+                self.assertEqual(repeat.data, saved)
+        self.assertEqual(upload.call_count, 3)
+        overlay.write_bytes(b"changed")
+        with self.client.get("/download/7") as response:
+            self.assertEqual(response.data, initial)
+        inference.assert_not_called()
+
     def test_real_pdf_download_rebuild_and_cache(self):
         self.login()
+        self.patch(web, "restore_lime", return_value=None)
         self.patch(web, "get_report", return_value=self.report)
         self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])

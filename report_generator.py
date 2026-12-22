@@ -1,6 +1,7 @@
 """Standardized NammaRetina screening PDFs, using the same data as the web UI."""
 from __future__ import annotations
 
+from io import BytesIO
 import logging
 import os
 import tempfile
@@ -90,10 +91,14 @@ def generate_pdf(
             try:
                 # Decode now: corrupt image files must not abort doc.build later.
                 with Image.open(path) as source:
-                    source.load()
+                    # Embed bounded previews. The original remains available via DICOM.
+                    source.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
                     w, h = source.size
+                    preview = BytesIO()
+                    source.convert("RGB").save(preview, format="JPEG", quality=93, subsampling=0)
+                    preview.seek(0)
                 scale = min(width / w, 60 * mm / h)
-                flow = RLImage(str(path), width=w * scale, height=h * scale)
+                flow = RLImage(preview, width=w * scale, height=h * scale)
                 flow.hAlign = "CENTER"
                 elements.extend([flow, Spacer(1, 3 * mm)])
                 return

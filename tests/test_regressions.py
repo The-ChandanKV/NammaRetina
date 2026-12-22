@@ -90,6 +90,16 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual((ds.PatientID, ds.Laterality, ds.PatientName), ("NR-5", "R", ""))
         self.assertEqual(ds.pixel_array[0, 0].tolist(), [150, 60, 20])
 
+    def test_large_scan_pdf_uses_bounded_preview(self):
+        from report_generator import generate_pdf
+        path = self.root / "large.png"
+        Image.effect_noise((2048, 2048), 80).save(path)
+        pdf = generate_pdf(7, self.patient, 2, "Moderate", .8, "Review", "Test",
+                           image_path=str(path), output_dir=str(self.root))
+        data = Path(pdf).read_bytes()
+        self.assertIn(b"/Width 1024", data)
+        self.assertLess(len(data), 2_000_000)
+
     def test_strip_metadata(self):
         source = io.BytesIO()
         exif = Image.Exif()
@@ -380,7 +390,7 @@ class RegressionTests(unittest.TestCase):
         self.login()
         self.patch(web, "get_report", return_value=self.report)
         def download(storage, destination):
-            self.assertEqual(storage, "reports/pdfs/report_7_v3.pdf")
+            self.assertEqual(storage, "reports/pdfs/report_7_v4.pdf")
             Path(destination).write_bytes(b"%PDF-offline-test")
             return str(destination)
         self.patch(web, "download_storage_file", side_effect=download)
@@ -411,7 +421,7 @@ class RegressionTests(unittest.TestCase):
         upload = self.patch(web, "upload_file")
         response = self.client.post("/report/7/regenerate", data={"csrf_token": "test-csrf"})
         self.assertEqual(response.location, "/result/7")
-        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v3.pdf")
+        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v4.pdf")
 
     def test_missing_pdf_is_rebuilt_on_download(self):
         self.login()
@@ -427,7 +437,7 @@ class RegressionTests(unittest.TestCase):
         response = self.client.get("/download/7")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, b"%PDF-rebuilt")
-        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v3.pdf")
+        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v4.pdf")
         response.close()
 
     def test_legacy_placeholder_pdf_and_xai_are_blocked(self):

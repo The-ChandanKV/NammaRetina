@@ -509,9 +509,33 @@ class RegressionTests(unittest.TestCase):
         self.assertIn(b'/files/uploads/scan.png?report_id=7', response.data)
         self.assertIn(b'/files/heatmaps/heat.png?report_id=7', response.data)
         self.assertIn(b'/test/simulation.png', response.data)
+        self.assertIn(b'class="scan-key simulation-key"', response.data)
+        self.assertIn(b'Illustrative simulation only.', response.data)
+        self.assertNotIn(b'class="scan-key lime-key"', response.data)
         self.assertIn(b'&lt;script&gt;', response.data)
         self.assertNotIn(b"<script>alert", response.data)
         self.assertEqual(sim.call_args.args[1][0]["status"], "Initial")
+
+    def test_lime_key_requires_a_saved_image(self):
+        self.login()
+        self.patch(web, "get_report", return_value=self.report)
+        self.patch(web, "get_patient", return_value=self.patient)
+        self.patch(web, "resolve_artifact", side_effect=lambda path, folder: None if folder == web.REPORT_DIR else path)
+        self.patch(web, "explain_prediction", return_value={
+            "prob_chart": [], "saliency": {}, "lesions": {}, "channel": {},
+        })
+        overlay = web.REPORT_DIR / "lime_7.png"
+        Image.new("RGB", (224, 224)).save(overlay)
+        cache = self.patch(web, "restore_lime", return_value={"overlay_path": str(overlay), "n_samples": 64})
+        page = self.client.get("/xai/7")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'/files/reports/lime_7.png?report_id=7', page.data)
+        self.assertIn(b'class="scan-key lime-key"', page.data)
+        self.assertNotIn(b'class="scan-key simulation-key"', page.data)
+        cache.return_value = None
+        pending = self.client.get("/xai/7")
+        self.assertIn(b'Generate LIME', pending.data)
+        self.assertNotIn(b'class="scan-key lime-key"', pending.data)
 
     def test_gradcam_presentation_matches_in_report_and_explanation(self):
         self.login()
@@ -534,6 +558,7 @@ class RegressionTests(unittest.TestCase):
                 self.assertIn(b'>100%</output>', page.data)
                 self.assertEqual(page.data.count(b'Weaker response'), 1)
                 self.assertEqual(page.data.count(b'Stronger response'), 1)
+                self.assertNotIn(b'class="scan-key simulation-key"', page.data)
 
     def test_patient_and_examination_share_latest_result_and_status(self):
         self.login()

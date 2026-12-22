@@ -154,7 +154,13 @@
         {% if heatmap_url %}<p data-caption="overlay">Grad-CAM highlights areas that influenced the prediction. It cannot confirm lesions.</p>
         {% else %}<p>Grad-CAM unavailable for this examination.</p>{% endif %}
         <div id="report-simulation" data-report-section="simulation" {% if simulation_url %}data-caption="simulation"{% endif %}>
-          {% if simulation_url %}<p><strong>Illustrative simulation only.</strong> This does not predict future lesions or disease spread.</p>
+          {% if simulation_url %}
+          <div class="scan-key simulation-key">
+            <span>Lower attention</span>
+            <i aria-hidden="true"></i>
+            <span>Higher attention</span>
+          </div>
+          <p><strong>Illustrative simulation only.</strong> This does not predict future lesions or disease spread.</p>
           <details><summary>How the simulation works {{ icon('down') }}</summary><p>{{ simulation_method }}</p></details>
           {% else %}<p>Simulation unavailable for this examination.</p>{% endif %}
         </div>

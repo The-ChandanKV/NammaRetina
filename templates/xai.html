@@ -45,6 +45,12 @@
         {% if lime_url %}<img data-layer="lime" src="{{ lime_url }}" alt="LIME estimate of regions supporting or opposing {{ grade }}">{% endif %}
       </div>
       {{ controls('heat-opacity') }}
+      {% if lime_url %}
+      <div class="scan-key lime-key" data-key="lime">
+        <span><b aria-hidden="true">+</b>Teal supports the grade</span>
+        <span><b aria-hidden="true">&minus;</b>Red counts against it</span>
+      </div>
+      {% endif %}
       <p class="exam-note" role="status"></p>
     </section>
     <div class="exam-finding" aria-live="polite">
@@ -67,10 +73,6 @@
         <h2 class="exam-grade">Which areas changed the score?</h2>
         <p>LIME hides different parts of the scan and checks how the score changes. It estimates what each visible area contributed to <strong>{{ grade }}</strong>.</p>
         {% if lime_url %}
-        <ul class="lime-key">
-          <li><b>+</b> Teal areas supported this grade.</li>
-          <li><b>−</b> Red areas counted against it.</li>
-        </ul>
         <details class="exam-reading">
           <summary>How was this estimate made? {{ icon('m6 9 6 6 6-6') }}</summary>
           <p>LIME tested {{ lime.n_samples }} versions of this scan{% if lime.n_segments %} using {{ lime.n_segments }} regions{% endif %}{% if lime.segmentation %} ({{ lime.segmentation }}){% endif %}. It fitted a simpler model to those scores.</p>
@@ -175,6 +177,7 @@
   const buttons = modes.querySelectorAll('[data-view]');
   const layers = viewer.querySelectorAll('img');
   const slider = viewer.querySelector('input');
+  const limeKey = viewer.querySelector('[data-key="lime"]');
   const dialog = page.querySelector('dialog');
   const zoom = modes.querySelector('[data-zoom]');
   const form = page.querySelector('form');
@@ -192,6 +195,7 @@
       if (layer.dataset.layer === 'gradcam') layer.style.opacity = slider.value / 100;
     }
     viewer.querySelector('.exam-intensity').hidden = active !== 'gradcam';
+    if (limeKey) limeKey.hidden = active !== 'lime';
     viewer.querySelector('output').value = slider.value + '%';
     viewer.querySelector('[role=status]').textContent = unavailable
       ? (view === 'original' ? 'Scan unavailable.' : 'Showing the original scan. ' + (target ? 'The overlay could not load.' : ''))

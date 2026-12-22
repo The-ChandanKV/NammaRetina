@@ -95,6 +95,27 @@
   background:linear-gradient(90deg,#000080,#0000ff 12.5%,#00ffff 37.5%,#ffff00 62.5%,#ff0000 87.5%,#800000);
 }
 .exam-intensity .heat-key span { order:2; }
+/* Keep each key with its saved image when the viewer moves into the dialog. */
+.exam .scan-key {
+  display:flex; align-items:center; justify-content:space-between; gap:8px 14px;
+  margin-top:12px; min-height:22px; font-size:.84rem; line-height:1.45; color:var(--ink-soft);
+}
+.exam .lime-key { flex-wrap:wrap; }
+.exam .lime-key span { display:flex; align-items:center; gap:7px; }
+.exam .lime-key b {
+  width:20px; border-radius:50%; background:#00775c; color:white;
+  font:600 15px/20px system-ui; text-align:center;
+}
+.exam .lime-key span + span b { background:#bb3535; }
+.exam .simulation-key i {
+  flex:1; min-width:36px; height:7px; border-radius:6px;
+  /* Endpoints of the simulation's attention palette before blending. */
+  background:linear-gradient(90deg,#0dcc8c,#f28c14);
+}
+@container (max-width:410px) {
+  .exam .scan-key { gap:7px; font-size:.78rem; }
+  .exam .lime-key { flex-direction:column; align-items:start; }
+}
 .exam-intensity label,.exam-intensity output { color:var(--ink-soft); font-size:.86rem; font-weight:500; margin:0; white-space:nowrap; }
 .exam-intensity input { accent-color:var(--teal); min-width:40px; cursor:pointer; padding:0; height:26px; box-shadow:none; }
 .exam-caption p { margin-top:10px; }

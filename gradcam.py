@@ -102,8 +102,11 @@ def generate_gradcam(
 
     heatmap = project_attention(heatmap, original)
     coloured_heatmap = _apply_colormap(heatmap, GRADCAM_COLORMAP)
-    alpha = .4 * heatmap[..., None]
-    overlay = np.clip(original * (1 - alpha) + coloured_heatmap * alpha, 0, 255).astype(np.uint8)
+    overlay = np.empty_like(original)
+    for start in range(0, original.shape[0], 128):
+        rows = slice(start, start + 128)
+        alpha = .4 * heatmap[rows, :, None]
+        overlay[rows] = np.clip(original[rows] * (1 - alpha) + coloured_heatmap[rows] * alpha, 0, 255)
     if not cv2.imwrite(str(attention_path_for_heatmap(output_path)), np.uint8(heatmap * 255)):
         raise OSError("Could not save scalar Grad-CAM attention")
     if not cv2.imwrite(str(output_path), overlay):

@@ -89,6 +89,8 @@ def simulate_progression(
         raise ValueError("Progression history is empty; cannot build illustrative overlay.")
 
     with Image.open(image_file) as source:
+        # Bound the float working arrays on the free worker. Keep the scan intact.
+        source.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
         original = source.convert("RGB")
     with Image.open(heatmap_file) as source:
         if source.mode != "L":

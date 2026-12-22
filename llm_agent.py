@@ -156,6 +156,9 @@ def explain_report(
     severity, confidence = report["severity"], report["confidence"]
     user_prompt = _build_user_prompt(severity, confidence, progression_status)
 
+    if os.getenv("ALLOW_EXTERNAL_LLM") != "1":
+        return _fallback_explanation(severity, confidence, progression_status)
+
     # Try providers in priority order
     providers = []
     if os.getenv("GEMINI_API_KEY"):

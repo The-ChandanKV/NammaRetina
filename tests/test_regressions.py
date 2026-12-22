@@ -75,6 +75,51 @@ class RegressionTests(unittest.TestCase):
         return {"csrf_token": "test-csrf", "patient_name": "Test Patient", "patient_age": "50",
                 "patient_gender": "Female", "retinal_image": (self.image(), "scan.png")}
 
+    def test_dicom_scoped_roundtrip(self):
+        import pydicom
+        self.assertEqual(self.client.get("/report/7/dicom").status_code, 302)
+        self.login()
+        report = self.patch(web, "get_report", return_value=None)
+        self.assertEqual(self.client.get("/report/7/dicom").status_code, 404)
+        report.return_value = dict(self.report, eye="Right")
+        self.patch(web, "get_patient", return_value=self.patient)
+        (web.UPLOAD_DIR / "scan.png").write_bytes(self.image().read())
+        response = self.client.get("/report/7/dicom")
+        self.assertEqual(response.mimetype, "application/dicom")
+        ds = pydicom.dcmread(io.BytesIO(response.data))
+        self.assertEqual((ds.PatientID, ds.Laterality, ds.PatientName), ("NR-5", "R", ""))
+        self.assertEqual(ds.pixel_array[0, 0].tolist(), [150, 60, 20])
+
+    def test_strip_metadata(self):
+        source = io.BytesIO()
+        exif = Image.Exif()
+        exif[315] = "sensitive"
+        Image.new("RGB", (40, 30)).save(source, format="JPEG", exif=exif)
+        dest = self.root / "clean.png"
+        web.save_scan(source, dest)
+        with Image.open(dest) as result:
+            self.assertFalse(result.getexif())
+            self.assertEqual(result.size, (40, 30))
+
+    def test_lime_restore_checks_integrity(self):
+        web.save_lime_artifact({"overlay_rgb": np.zeros((8, 8, 3), dtype=np.uint8),
+                                "method": "lime_superpixel_ridge"}, self.root, 7)
+        self.patch(web, "storage_object_exists", return_value=True)
+        def restore(key, dest):
+            dest.write_bytes((self.root / Path(key).name).read_bytes())
+        self.patch(web, "download_storage_file", side_effect=restore)
+        self.assertIsNotNone(web.restore_lime(7))
+        for folder in (self.root, web.REPORT_DIR):
+            (folder / "lime_7.png").write_bytes(b"corrupt")
+        self.assertIsNone(web.restore_lime(7))
+
+    def test_default_explanation_never_calls_provider(self):
+        import llm_agent
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy", "ALLOW_EXTERNAL_LLM": "0"}):
+            provider = self.patch(llm_agent, "_call_gemini")
+            self.assertTrue(llm_agent.explain_report(2, .5, "Initial"))
+            provider.assert_not_called()
+
     def test_all_templates_compile(self):
         for name in web.app.jinja_env.list_templates():
             web.app.jinja_env.get_template(name)

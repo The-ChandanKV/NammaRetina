@@ -18,7 +18,7 @@ pip install -r requirements.txt
 
 ### 2. Set up required environment variables
 
-Create a `.env` file in the project root using `.env.example`. Supabase credentials are required; LLM API keys are optional. The system tries providers in this order and falls back to rule-based explanations if none are set:
+Create a `.env` file in the project root using `.env.example`. Supabase credentials are required; LLM API keys are optional. External calls are disabled by default to avoid charges and data sharing. Only with explicit ALLOW_EXTERNAL_LLM=1 does the system try providers in this order and fall back to rule-based explanations if none are set:
 
 ```env
 # Google Gemini (recommended — already referenced in config.py)
@@ -33,6 +33,19 @@ HUGGINGFACE_API_KEY=your-huggingface-api-key
 # Required at startup, including development. Empty, default, change-me and short keys fail.
 SECRET_KEY=<generate a private random value as described below>
 ```
+
+### Private image handling and offline exchange
+
+Uploads are decoded to an oriented RGB PNG without source metadata. Check for
+identifiers in the actual pixels before upload. The application cannot remove them.
+LIME overlays and their checksummed metadata use private reports storage.
+The simulation preview fits within 1024 pixels per side. The stored scan retains
+its original resolution.
+
+Use Export FHIR on a patient for an R4 collection. Use Export DICOM on a report
+for a single-frame RGB Secondary Capture with a local patient ID and new UIDs.
+Verify the patient and study mapping before importing either file. Both files
+are sensitive. No external EHR or PACS receives data automatically.
 
 ### 3. Provide the production model for screening
 

@@ -18,6 +18,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button id="btn-regen" class="btn" type="submit">Regenerate PDF</button>
     </form>
+    {% if image_available %}<a class="btn" href="{{ url_for('export_dicom', report_id=report.report_id) }}" title="Secondary Capture with local ID. Verify patient identity before PACS import.">Export DICOM</a>{% endif %}
     <a id="btn-pdf" class="btn btn-primary" href="{{ url_for('download_report', report_id=report.report_id) }}">Export PDF Report</a>
     {% endif %}
   </div>

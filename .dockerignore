@@ -16,6 +16,9 @@ models/*.h5
 model-artifacts/
 .DS_Store
 *.db
+*.sqlite
+*.sqlite3
+*.dcm
 APTOS-19/train_images
 APTOS-19/val_images
 APTOS-19/test_images

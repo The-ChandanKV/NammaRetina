@@ -263,17 +263,18 @@ def save_lime_artifact(result: dict, output_dir: str | Path, report_id: int) -> 
     overlay_path = out / f"lime_{report_id}.png"
     meta_path = out / f"lime_{report_id}.json"
     bgr = cv2.cvtColor(result["overlay_rgb"], cv2.COLOR_RGB2BGR)
-    cv2.imwrite(str(overlay_path), bgr)
+    if not cv2.imwrite(str(overlay_path), bgr):
+        raise OSError("Failed to write LIME overlay")
     serializable = {
         k: v
         for k, v in result.items()
         if k not in {"overlay_rgb", "boundary_rgb"}
     }
-    serializable["overlay_path"] = str(overlay_path)
+    serializable["overlay_sha256"] = hashlib.sha256(overlay_path.read_bytes()).hexdigest()
     digest = hashlib.sha256(json.dumps(serializable, sort_keys=True, default=str).encode()).hexdigest()[:16]
     serializable["cache_key"] = digest
     meta_path.write_text(json.dumps(serializable, indent=2), encoding="utf-8")
-    return serializable
+    return dict(serializable, overlay_path=str(overlay_path))
 
 
 def load_lime_artifact(output_dir: str | Path, report_id: int) -> Optional[dict]:
@@ -286,6 +287,8 @@ def load_lime_artifact(output_dir: str | Path, report_id: int) -> Optional[dict]
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("method") != "lime_superpixel_ridge":
+        return None
+    if data.get("overlay_sha256") != hashlib.sha256(overlay_path.read_bytes()).hexdigest():
         return None
     data["overlay_path"] = str(overlay_path)
     return data

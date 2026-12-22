@@ -8,6 +8,13 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Prevent legacy patient files in source control
+        run: |
+          files=$(git ls-files | grep -Ei '(^|/)(uploads|reports|heatmaps|simulations)/|[.](db|sqlite3?|dcm)$' | grep -v '/[.]gitkeep$' || true)
+          if [ -n "$files" ]; then
+            echo 'Review tracked database or clinical artifacts'
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22

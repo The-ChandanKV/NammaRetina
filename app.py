@@ -15,6 +15,7 @@ import tempfile
 from threading import BoundedSemaphore
 import uuid
 import clinical
+from scan_exchange import save_scan, secondary_capture
 import json
 from datetime import datetime
 from functools import wraps
@@ -652,28 +653,14 @@ def upload():
 
     try:
         # --- 2. Save uploaded image ----------------------------------------
-        safe_name = "scan." + secure_filename(file.filename).split(".")[-1].lower()
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        upload_filename = f"{timestamp}_{secrets.token_hex(12)}_{safe_name}"
+        upload_filename = f"{timestamp}_{secrets.token_hex(12)}_scan.png"
         upload_path = UPLOAD_DIR / upload_filename
-        file.save(str(upload_path))
-        logger.info("Image saved: %s", upload_path)
-
-        # Confirm the upload is a genuine, decodable image — the extension alone
-        # is not enough (a renamed .txt would otherwise crash the pipeline).
         try:
-            with Image.open(upload_path) as im:
-                if im.width * im.height > 20_000_000:
-                    upload_path.unlink(missing_ok=True)
-                    flash("This image is too large to analyse. Please resize it to at most 20 megapixels.", "warning")
-                    return redirect(url_for("index"))
-                im.verify()
-        except Exception:
-            try:
-                upload_path.unlink()
-            except OSError:
-                pass
-            flash("The uploaded file is not a valid image.", "danger")
+            save_scan(file.stream, upload_path)
+        except (Image.DecompressionBombError, ValueError, OSError, SyntaxError):
+            upload_path.unlink(missing_ok=True)
+            flash("Upload one valid image up to 20 megapixels and 10,000 pixels per side.", "danger")
             return redirect(url_for("index"))
 
         # --- 4. Model prediction -------------------------------------------
@@ -797,6 +784,24 @@ def upload():
         return redirect(url_for("index"))
 
 
+@app.get("/report/<int:report_id>/dicom")
+@login_required
+@bounded_analysis
+def export_dicom(report_id):
+    report = get_report(report_id)
+    if not report:
+        abort(404)
+    patient = get_patient(report["patient_id"])
+    if not patient:
+        abort(404)
+    access.audit("export_dicom", report["patient_id"], report_id)
+    path = resolve_artifact(report["image_path"], UPLOAD_DIR)
+    if not path:
+        abort(404)
+    return send_file(secondary_capture(path, patient, report), mimetype="application/dicom",
+                     as_attachment=True, download_name=f"Fundus-{report_id}.dcm")
+
+
 @app.route("/result/<int:report_id>")
 @login_required
 def result(report_id: int):
@@ -880,7 +885,7 @@ def xai_explain(report_id: int):
         confidence=confidence,
         probabilities=probabilities,
     )
-    lime_cached = load_lime_artifact(REPORT_DIR, report_id)
+    lime_cached = restore_lime(report_id)
     lime_url = None
     if lime_cached and Path(lime_cached.get("overlay_path", "")).exists():
         lime_url = url_for("serve_file", report_id=report_id, subdir="reports", filename=Path(lime_cached["overlay_path"]).name)
@@ -905,6 +910,22 @@ def xai_explain(report_id: int):
     )
 
 
+def restore_lime(report_id):
+    """Called only after the report access check. Metadata is published last."""
+    cached = load_lime_artifact(REPORT_DIR, report_id)
+    if cached:
+        return cached
+    base = f"{BUCKET_REPORTS}/lime/lime_{report_id}"
+    if storage_object_exists(base + ".json"):
+        try:
+            for ext in ("png", "json"):
+                download_storage_file(f"{base}.{ext}", REPORT_DIR / f"lime_{report_id}.{ext}")
+            return load_lime_artifact(REPORT_DIR, report_id)
+        except Exception:
+            logger.warning("LIME cache restore unavailable")
+    return None
+
+
 @app.route("/xai/<int:report_id>/lime", methods=["POST"])
 @login_required
 @bounded_analysis
@@ -919,6 +940,9 @@ def generate_lime(report_id: int):
     if not report["model_used"]:
         flash("No prediction is available to explain for this report.", "warning")
         return redirect(url_for("result", report_id=report_id))
+    if report.get("model_sha256") and report["model_sha256"] != model_fingerprint():
+        flash("LIME requires the model that produced the recorded prediction.", "warning")
+        return redirect(url_for("xai_explain", report_id=report_id))
     abs_image = resolve_artifact(report["image_path"], UPLOAD_DIR)
     if not abs_image:
         flash("Original image not found — LIME requires the source image.", "warning")
@@ -937,10 +961,16 @@ def generate_lime(report_id: int):
             use_grid=memory_limited,
         )
         save_lime_artifact(result, REPORT_DIR, report_id)
-        flash("LIME explanation generated for the predicted class.", "success")
+        try:
+            for ext in ("png", "json"):
+                name = f"lime_{report_id}.{ext}"
+                upload_file(str(REPORT_DIR / name), BUCKET_REPORTS, "lime/" + name)
+            flash("LIME explanation generated for the predicted class.", "success")
+        except Exception:
+            flash("LIME is available now but could not be saved for the next restart.", "warning")
     except Exception as exc:
         logger.exception("LIME generation failed for report %s", report_id)
-        flash(f"LIME explanation unavailable: {exc}", "warning")
+        flash("LIME explanation unavailable. Please retry later.", "warning")
     return redirect(url_for("xai_explain", report_id=report_id))
 
 
@@ -1395,6 +1425,10 @@ def serve_file(subdir: str, filename: str):
         "simulations": BUCKET_REPORTS,
     }
     bucket = bucket_map.get(subdir)
+    if subdir == "reports":
+        if not restore_lime(report_id):
+            abort(404)
+        return send_file(REPORT_DIR / filename)
     if bucket and subdir != "reports":
         local = {"uploads": UPLOAD_DIR, "heatmaps": HEATMAP_DIR, "simulations": SIMULATION_DIR}
         restored = resolve_artifact(f"{bucket}/{subdir}/{filename}", local[subdir])

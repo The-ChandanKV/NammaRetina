@@ -11,33 +11,39 @@
 
 <form action="{{ url_for('upload') }}" method="POST" enctype="multipart/form-data" id="uploadForm">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="submission_id" value="{{ submission_id }}">
 {% if prefill %}<input type="hidden" name="patient_id" value="{{ prefill.patient_id }}">{% endif %}
 <div class="grid grid-2">
   <div class="card">
     <h3>Patient Information</h3>
     <div class="form-row">
       <div><label for="patientName">Full name *</label>
-        <input id="patientName" name="patient_name" list="knownPatients" value="{{ prefill.name if prefill }}" placeholder="e.g. Anita Rao" required></div>
+        <input id="patientName" name="patient_name" {{ "readonly" if prefill }} value="{{ prefill.name if prefill }}" placeholder="e.g. Anita Rao" required></div>
       <div><label for="patientAge">Age *</label>
-        <input id="patientAge" name="patient_age" type="number" min="0" max="150" value="{{ prefill.age if prefill }}" required></div>
+        <input id="patientAge" name="patient_age" {{ "readonly" if prefill }} type="number" min="0" max="150" value="{{ prefill.age if prefill }}" required></div>
       <div><label for="patientGender">Gender *</label>
         <select id="patientGender" name="patient_gender" required>
           <option value="" disabled {{ 'selected' if not prefill }}>Select</option>
           {% for g in ['Male','Female','Other'] %}
-          <option value="{{ g }}" {{ 'selected' if prefill and prefill.gender == g }}>{{ g }}</option>{% endfor %}
+          <option value="{{ g }}" {{ "disabled" if prefill and prefill.gender != g }} {{ 'selected' if prefill and prefill.gender == g }}>{{ g }}</option>{% endfor %}
         </select></div>
     </div>
     <div class="field"><label for="diabetesHistory">Diabetes history</label>
-      <textarea id="diabetesHistory" name="diabetes_history" rows="3" placeholder="e.g. Type 2 diabetes for 10 years">{{ prefill.diabetes_history if prefill and prefill.diabetes_history != 'Not provided' }}</textarea></div>
+      <textarea id="diabetesHistory" name="diabetes_history" {{ "readonly" if prefill }} rows="3" placeholder="e.g. Type 2 diabetes for 10 years">{{ prefill.diabetes_history if prefill and prefill.diabetes_history != 'Not provided' }}</textarea></div>
     {% if prefill %}
     <p class="note">Follow-up visit for existing patient #{{ prefill.patient_id }}.</p>
     {% else %}
+    {% with patient={} %}{% include "partials/clinical_fields.html" %}{% endwith %}
     <p class="note">To add a visit to an existing patient, open their record and select Add follow-up scan.</p>
     {% endif %}
   </div>
 
   <div class="card">
     <h3>Retinal Image</h3>
+    <div class="form-row">
+      <div><label for="eye">Eye</label><select id="eye" name="eye"><option value="">Unspecified</option><option>Left</option><option>Right</option></select></div>
+      <div><label for="camera">Camera</label><input id="camera" name="camera" maxlength="100"></div>
+    </div>
     <div class="dropzone" id="uploadArea" tabindex="0" role="button" aria-controls="retinalImage">
       <div id="uploadPlaceholder">
         <div class="icon" aria-hidden="true">
@@ -82,13 +88,10 @@ input.addEventListener('change', () => {
 ['dragleave','drop'].forEach(ev => area.addEventListener(ev, e => { e.preventDefault(); area.classList.remove('dragover'); }));
 area.addEventListener('drop', e => { input.files = e.dataTransfer.files; input.dispatchEvent(new Event('change')); });
 
-const steps = ['Preprocessing image…','Running severity model…','Generating Grad-CAM heatmap…','Tracking progression…','Simulating disease spread…','Writing clinical explanation…','Building PDF report…'];
 document.getElementById('uploadForm').addEventListener('submit', () => {
   document.getElementById('submitBtn').disabled = true;
   document.getElementById('overlay').classList.add('show');
-  let i = 0; const t = document.getElementById('stepText');
-  t.textContent = steps[0];
-  setInterval(() => { i = Math.min(i + 1, steps.length - 1); t.textContent = steps[i]; }, 2500);
+  document.getElementById('stepText').textContent = 'Preparing your screening report. Keep this page open.';
 });
 </script>
 {% endblock %}

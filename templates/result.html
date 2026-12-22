@@ -13,6 +13,7 @@
     <a id="btn-rescan" class="btn" href="{{ url_for('index', patient_id=patient.patient_id) }}">+ Follow-up scan</a>
     {% if model_used and image_available %}<a id="btn-xai" class="btn" href="{{ url_for('xai_explain', report_id=report.report_id) }}">Explain AI decision</a>{% endif %}
     {% if model_used %}
+    <a class="btn" href="{{ url_for('reviews', report_id=report.report_id) }}">Review and versions</a>
     <form method="POST" action="{{ url_for('regenerate_report', report_id=report.report_id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button id="btn-regen" class="btn" type="submit">Regenerate PDF</button>
@@ -39,6 +40,9 @@
       <dt>Age</dt><dd>{{ patient.age if patient.age is not none else 'Not provided' }}</dd>
       <dt>Gender</dt><dd>{{ patient.gender or 'Not provided' }}</dd>
       <dt>Diabetes history</dt><dd>{{ patient.diabetes_history or 'Not provided' }}</dd>
+      <dt>Eye</dt><dd>{{ report.eye or 'Unspecified' }}</dd>
+      <dt>Camera</dt><dd>{{ report.camera or 'Unspecified' }}</dd>
+      {% if patient.mrn %}<dt>MRN</dt><dd>{{ patient.mrn }}</dd>{% endif %}
       <dt>Examination date</dt><dd>{{ report.date or 'Not recorded' }}</dd>
       <dt>Report ID</dt><dd>#{{ report.report_id }}</dd>
     </dl>

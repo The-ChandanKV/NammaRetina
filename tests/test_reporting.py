@@ -35,6 +35,12 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(context["llm_summary"], "")
         self.assertEqual(len(context["progression"]), 3)
 
+    def test_opposite_eye_is_excluded(self):
+        current = dict(self.report, eye="Left")
+        prior = dict(self.report, eye="Right", report_id=1, date="2020-01-01")
+        context = build_report_context(current, self.patient, [prior])
+        self.assertEqual(context["progression_status"], "Initial")
+
     def test_invalid_predictions_have_no_normal_retina_explanation(self):
         for severity, confidence in [(None, .9), (8, .9), (2.5, .9), (0, None), (0, "nan"), (0, "bad"), (0, float("inf")), (0, -1)]:
             with self.subTest(severity=severity, confidence=confidence):

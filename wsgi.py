@@ -27,4 +27,9 @@ def redirect_site():
 if os.getenv("RENDER_SERVICE_ID") in REDIRECT_SERVICES:
     app = redirect_site()
 else:
+    from pathlib import Path
+
+    lite_path = os.getenv("MODEL_LITE_PATH")
+    if lite_path and not Path(lite_path).is_file():
+        raise RuntimeError("Missing clinical weights. Rebuild with MODEL_URL or the weights build context.")
     from app import app

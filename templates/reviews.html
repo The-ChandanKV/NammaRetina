@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}Report history{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Report #{{ report.report_id }} · {{ patient.name }}</h1>
+<a class="btn" href="{{ url_for('result', report_id=report.report_id) }}">Review screening</a></div>
+<section class="card"><h2>Signed versions</h2>
+{% for v in versions %}
+  <p><a class="btn" href="{{ url_for('signed_pdf', report_id=report.report_id, version_id=v.version_id) }}">PDF #{{ v.version_id }}</a>
+    {{ v.reviewer }} · {{ v.signed_at[:19] }} UTC</p>
+  <p>{{ v.note }}</p>
+{% else %}<p>Awaiting clinician review.</p>{% endfor %}
+</section>
+<form class="card" method="post">
+  <h2>{{ 'Sign amendment' if versions else 'Clinician review' }}</h2>
+  <p>{{ report.eye or 'Eye unspecified' }} · {{ report.date }} · {{ report.severity_label }} · {{ report.confidence_pct }}%</p>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="revision" value="{{ report.patient_revision }}">
+  <div class="field"><label for="note">Clinical interpretation, care plan and follow-up</label><textarea id="note" name="note" maxlength="2000" required></textarea></div>
+  <label><input type="checkbox" required name="attest" value="yes"> I reviewed this screening and attest to this note as {{ session.username }}.</label>
+  <button class="btn btn-primary">Sign and save a new PDF</button>
+</form>
+{% endblock %}

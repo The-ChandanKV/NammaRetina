@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}Review merge{% endblock %}
+{% block content %}
+<h1>Review merge</h1>
+<form class="card" method="post">
+  {% for p in [source, target] %}
+  <h3>{{ 'Archive' if loop.first else 'Keep' }} {{ p.name }} #{{ p.patient_id }}</h3>
+  <p>MRN {{ p.mrn or 'unspecified' }} · {{ p.age }} years · {{ p.gender }} · {{ p.diabetes_history }}</p>
+  {% endfor %}
+  <p>This permanently combines both histories under #{{ target.patient_id }}. Its care team gains access to the transferred reports. The destination demographics take precedence. Signed copies retain the original details.</p>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="target_id" value="{{ target.patient_id }}">
+  <input type="hidden" name="revision" value="{{ source.revision }}">
+  <input type="hidden" name="target_revision" value="{{ target.revision }}">
+  <label><input type="checkbox" required name="confirm" value="{{ source.patient_id }}->{{ target.patient_id }}"> I verified both records belong to the same person.</label>
+  <button class="btn btn-primary" name="action" value="merge">Merge records</button>
+  <a class="btn" href="{{ url_for('edit_patient', patient_id=source.patient_id) }}">Cancel</a>
+</form>
+{% endblock %}

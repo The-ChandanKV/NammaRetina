@@ -255,8 +255,8 @@ class RegressionTests(unittest.TestCase):
     def test_missing_model_does_not_create_records(self):
         self.login()
         self.patch(web, "predict_severity", return_value={"model_used": False})
-        create = self.patch(web, "add_patient")
-        save = self.patch(web, "add_report")
+        create = self.patch(database, "add_patient")
+        save = self.patch(web.clinical, "save_screening")
         response = self.client.post("/upload", data=self.form())
         self.assertEqual(response.status_code, 302)
         create.assert_not_called()
@@ -276,14 +276,13 @@ class RegressionTests(unittest.TestCase):
         self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
         self.patch(web, "get_report", return_value=self.report)
-        create = self.patch(web, "add_patient")
+        create = self.patch(database, "add_patient")
         scores = [0.02, 0.03, 0.8, 0.1, 0.05]
         self.patch(web, "predict_severity", return_value={"model_used": True, "severity": 2, "confidence": 0.8, "severity_label": "Moderate", "probabilities": scores})
         self.patch(web, "load_model", return_value=object())
         self.patch(web, "generate_gradcam", return_value=None)
         upload = self.patch(web, "upload_file")
-        save = self.patch(web, "add_report", return_value=7)
-        track = self.patch(web, "track_progression", return_value={"status": "Initial"})
+        save = self.patch(web.clinical, "save_screening", return_value={"report_id": 7, "patient_id": 5, "replayed": False})
         self.patch(web, "explain_report", return_value="Summary")
         self.patch(web, "update_report_llm_summary")
         self.patch(web, "generate_pdf", return_value=str(web.REPORT_DIR / pdf_filename(7)))
@@ -292,12 +291,45 @@ class RegressionTests(unittest.TestCase):
         response = self.client.post("/upload", data=form)
         self.assertEqual(response.location, "/result/7")
         create.assert_not_called()
-        self.assertEqual(save.call_args.kwargs["patient_id"], 5)
-        self.assertEqual(save.call_args.kwargs["heatmap_path"], "")
+        self.assertEqual(save.call_args.args[0], 5)
+        self.assertEqual(save.call_args.args[2]["heatmap_path"], "")
         self.assertEqual(json.loads((web.REPORT_DIR / "probabilities_7.json").read_text()), scores)
-        track.assert_called_once_with(5, 2, visit_date=save.call_args.kwargs["date"], report_id=7)
         image_call = upload.call_args_list[0]
         self.assertEqual(Path(image_call.args[0]).name, Path(image_call.args[2]).name)
+
+    def test_signed_report_uses_immutable_storage_and_checks_digest(self):
+        self.login()
+        report = dict(self.report, patient_revision=1, org_id=1)
+        self.patch(web, "get_report", return_value=report)
+        self.patch(web, "get_patient", return_value=dict(self.patient, revision=1))
+        self.patch(web, "get_reports_for_patient", return_value=[report])
+        self.patch(web, "resolve_artifact", return_value=None)
+        sb = self.patch(database, "_get_sb")
+        upload = self.patch(database, "upload_file")
+        with self.client.session_transaction() as cookie:
+            cookie.update(org_id=1, username="Test Reviewer")
+        response = self.client.post("/report/7/reviews", data={
+            "csrf_token": "test-csrf", "attest": "yes", "revision": 1, "note": "Test only"})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(upload.call_args.kwargs["overwrite"])
+        version = sb.return_value.table.return_value.insert.call_args.args[0]
+        self.assertEqual(version["snapshot"]["reviewer"], "Test Reviewer")
+        query = sb.return_value.table.return_value.select.return_value
+        query.eq.return_value = query
+        query.execute.return_value.data = [version]
+        sb.return_value.storage.from_.return_value.download.return_value = b"corrupt"
+        self.assertEqual(self.client.get("/report/7/reviews/1").status_code, 503)
+
+    def test_fhir_export_scopes_reports(self):
+        self.login()
+        self.patch(web, "get_patient", return_value=self.patient)
+        history = self.patch(web, "get_reports_for_patient", return_value=[self.report])
+        response = self.client.get("/patient/5/fhir")
+        history.assert_called_once_with(5)
+        self.assertEqual(response.mimetype, "application/fhir+json")
+        patient, report = response.json["entry"]
+        self.assertEqual(report["resource"]["subject"]["reference"], patient["fullUrl"])
+        self.assertEqual(report["resource"]["status"], "preliminary")
 
     def test_pdf_restored_after_restart(self):
         self.login()
@@ -503,8 +535,7 @@ class RegressionTests(unittest.TestCase):
         self.patch(web, "load_model", return_value=object())
         self.patch(web, "generate_gradcam", return_value=None)
         self.patch(web, "upload_file")
-        save = self.patch(web, "add_report", return_value=7)
-        self.patch(web, "track_progression", side_effect=RuntimeError("Secondary table unavailable"))
+        save = self.patch(web.clinical, "save_screening", return_value={"report_id": 7, "patient_id": 5, "replayed": False})
         self.patch(web, "explain_report", side_effect=RuntimeError("LLM unavailable"))
         self.patch(web, "_build_report_pdf", side_effect=RuntimeError("PDF unavailable"))
         form = self.form()
@@ -586,12 +617,13 @@ class RegressionTests(unittest.TestCase):
             getattr(query, method).return_value = query
         query.execute.return_value.data = []
         sb = SimpleNamespace(table=lambda _: query)
-        database._SupabasePseudoConn(sb).execute("SELECT * FROM Progression WHERE patient_id = ? ORDER BY date DESC", (5,))
+        self.patch(database, "_get_sb", return_value=sb)
+        database.get_progression_history(5, descending=True)
         self.assertEqual(query.order.call_args_list[0].kwargs, {"desc": True})
         self.assertEqual(query.order.call_args_list[1].args, ("progression_id",))
 
     def test_temporary_sqlite_path_never_calls_supabase(self):
-        for call in [lambda: database.init_db(db_path="test.db"), lambda: database.get_connection("test.db"),
+        for call in [lambda: database.init_db(db_path="test.db"),
                      lambda: database.add_patient("Test", 50, "Female", "Test", db_path="test.db"),
                      lambda: database.get_reports_for_patient(5, db_path="test.db")]:
             with self.assertRaises(ValueError):

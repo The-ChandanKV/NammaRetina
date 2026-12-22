@@ -1,0 +1,15 @@
+<div class="form-row">
+  <div><label for="mrn">Medical record number</label>
+    <input id="mrn" name="mrn" maxlength="64" value="{{ patient.mrn or '' }}"></div>
+  <div><label for="diabetes_type">Diabetes type</label>
+    <select id="diabetes_type" name="diabetes_type">
+      <option value="">Unspecified</option>
+      {% for choice in ['Type 1','Type 2','Gestational','Other'] %}
+      <option {{ 'selected' if choice == patient.diabetes_type }}>{{ choice }}</option>
+      {% endfor %}
+    </select></div>
+</div>
+<div class="form-row">
+  <div><label for="years">Years with diabetes</label><input id="years" name="diabetes_years" type="number" min="0" max="150" value="{{ patient.diabetes_years if patient.diabetes_years is number else '' }}"></div>
+  <div><label for="a1c">HbA1c (%)</label><input id="a1c" type="number" name="hba1c" min="0" max="100" step="any" value="{{ patient.hba1c if patient.hba1c is number else '' }}"></div>
+</div>

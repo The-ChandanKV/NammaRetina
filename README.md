@@ -11,12 +11,12 @@ NammaRetina is an end-to-end system for automated diabetic retinopathy (DR) dete
 ### 1. Clone and install dependencies
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/The-ChandanKV/NammaRetina.git
 cd NammaRetina
 pip install -r requirements.txt
 ```
 
-### 2. Set up environment variables (optional)
+### 2. Set up required environment variables
 
 Create a `.env` file in the project root using `.env.example`. Supabase credentials are required; LLM API keys are optional. The system tries providers in this order and falls back to rule-based explanations if none are set:
 
@@ -30,21 +30,33 @@ OPENAI_API_KEY=your-openai-api-key
 # OR HuggingFace
 HUGGINGFACE_API_KEY=your-huggingface-api-key
 
-# Session signing key for login (set a long random value in production).
-# If unset, a built-in development default is used and the app logs a warning.
+# Required at startup, including development. Empty, default, change-me and short keys fail.
 SECRET_KEY=<generate a private random value as described below>
 ```
 
-### 3. Place the trained model (optional)
+### 3. Provide the production model for screening
 
 Use [the corrected GPU training notebook](training/Train_NammaRetina_GPU.ipynb) and
 [the training/deployment guide](training/README.md). The trainer downloads a versioned
 APTOS derivative, quarantines exact duplicates, selects on validation accuracy, and
 exports a compatible `efficientnetb0_dr.keras` with metrics and a SHA256 digest.
 
-Place a selected model at `models/efficientnetb0_dr.keras`, or configure `MODEL_URL`
-and `MODEL_SHA256` for a verified download on Render. The app can start without
-weights, but cannot record diagnoses until a real model loads.
+Production and the local verified archive use the following SHA-256 digest (17,638,436 bytes).
+
+`9e7afafdf822c4ced844a503c9ffe4dd6c1a5278064976b9c5a1808ef7296fb0`
+
+This pin identifies the deployed classifier. Its training metrics are unverified. The two research digests in
+`training/results` identify separate artifacts. Never attribute their scores to the deployed model.
+
+For Python 3.11 development, put the matching archive at `models/efficientnetb0_dr.keras`.
+A fresh checkout needs this local file or an HTTPS MODEL_URL. Clinical Docker builds use
+`docker build --build-arg MODEL_URL -t retina .` with the URL exported in the shell, or
+`docker build --build-context weights=./models -t retina .` for a local archive.
+Run `docker run --rm --network none --memory 512m retina python -m tests.inference_smoke`.
+Missing weights produce an explicit redirect-only warning and block clinical WSGI startup.
+A digest mismatch aborts conversion. Both training and conversion use TensorFlow 2.16.2,
+Keras 3.3.3, NumPy 1.26.4 and OpenCV 4.10.0.84. The Linux image tests conversion against
+Keras and exercises LiteRT inference and Grad-CAM with a generated input.
 
 ### 4. Build the public landing page (required once / after UI changes)
 
@@ -69,6 +81,24 @@ Then open **http://localhost:5001** — the public landing page loads at `/`. Us
 
 ### 6. Configure clinical access
 
+Apply migrations in order to the existing Supabase schema. The patient_workflows migration
+requires clinical_access. Legacy SQLite and demonstration media are excluded from Git and Docker.
+Use the organization-scoped **Edit patient** page to update demographics, check potential duplicates
+and record an MRN. Administrators can archive, restore and merge records. Archiving is reversible.
+A confirmed merge permanently transfers history and retains an archived source. Restore clears assignment.
+Longitudinal comparisons use the same recorded eye. Legacy unspecified eyes form their own group.
+
+**Review and versions** records an authenticated attestation with timestamp, note and an immutable
+database snapshot. The signed PDF has a unique private storage key and its checksum is checked on download.
+Ordinary exports remain unsigned. **Export FHIR** downloads an R4 collection with Patient and preliminary
+DiagnosticReport resources. Receiving-system validation, hospital integration, legal signature qualification,
+regulatory compliance and prospective clinical evaluation require separate work.
+
+GitHub Actions runs the Python suite, PostgreSQL migration tests, frontend checks and Linux build.
+Set the repository variable MODEL_URL to a public download to enable real-weight CI checks.
+Render performs the same inference smoke test during clinical builds. The CI jobs require no patient data.
+
+
 Use a private random SECRET_KEY generated once with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 Set APP_ENV=production for HTTPS deployments and TRUST_PROXY=1 only behind a single trusted reverse proxy. Render enables both automatically.
 
@@ -82,7 +112,7 @@ Use **Add account** for approved doctors. Password and Google login require an a
 In **Team access**, verify the UUID against Supabase Auth before approving an account. Assign a patient by ID.
 Doctors see their own new patients and current assignments. Administrators see all patients in their organization.
 Logout revokes all sessions for the user. Role changes and deactivation invalidate existing sessions on the next request.
-Directory counts and filters apply to the displayed page. Rate limits run in memory per worker.
+Directory counts and filters apply to the displayed page. Production rate limits share PostgreSQL counters across workers. Development uses local windows.
 The private audit_events table records access attempts and administrative actions, including request IP and user agent.
 
 > To run with the auto-reloader/debugger for local development, set `FLASK_DEBUG=1`. Debug mode is
@@ -159,7 +189,6 @@ NammaRetina/
 ├── reporting.py               # Shared examination snapshot and report format
 ├── report_generator.py        # Standardized PDF report generation
 ├── requirements.txt           # Python dependencies
-├── database.db                # SQLite database
 ├── APTOS-19/                  # Dataset metadata (CSVs)
 ├── Colab Notebooks/           # Training and augmentation notebooks
 ├── models/                    # Trained model files (.keras)

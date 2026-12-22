@@ -11,6 +11,10 @@ import logging
 import os
 import sqlite3
 import secrets
+import tempfile
+from threading import BoundedSemaphore
+import uuid
+import clinical
 import json
 from datetime import datetime
 from functools import wraps
@@ -39,8 +43,6 @@ import config
 import access_control as access
 import database
 from database import (
-    add_patient,
-    add_report,
     create_user,
     get_patient,
     get_reports_for_patient,
@@ -65,8 +67,7 @@ from evaluation_reports import ensure_seed_evaluation, latest_evaluation, list_e
 from gradcam import generate_gradcam, attention_path_for_heatmap
 from lime_explainer import explain_with_loaded_model, load_lime_artifact, save_lime_artifact
 from llm_agent import explain_report
-from model_loader import load_model, predict_severity
-from progression import track_progression
+from model_loader import load_model, predict_severity, model_fingerprint
 from progression_analysis import analyse_longitudinal_progression
 from report_generator import generate_pdf
 from reporting import build_report_context, normalize_report, pdf_filename, report_order
@@ -100,10 +101,13 @@ def response_headers(response):
     if request.endpoint not in {"static", "landing_assets", "landing"}:
         response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Frame-Options"] = "DENY"
+    landing_page = request.endpoint == "landing"
+    styles = " https://fonts.googleapis.com" if landing_page else ""
+    fonts = " https://fonts.gstatic.com" if landing_page else ""
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
-        f"script-src 'self' 'nonce-{g.csp_nonce}'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob:; font-src 'self' data:; form-action 'self'"
+        f"script-src 'self' 'nonce-{g.csp_nonce}'; style-src 'self' 'unsafe-inline'{styles}; "
+        f"img-src 'self' data: blob:; font-src 'self' data:{fonts}; form-action 'self'"
     )
     if request.is_secure or app.config["SESSION_COOKIE_SECURE"]:
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -572,11 +576,28 @@ def index():
         prefill = get_patient(pid)
         if prefill:
             access.audit("prefill", pid)
-    return render_template("index.html", prefill=prefill)
+    return render_template("index.html", prefill=prefill, submission_id=uuid.uuid4())
+
+
+# Reserve request capacity for the dashboard while bounding image memory on 512 MiB.
+_analysis_slot = BoundedSemaphore(1)
+
+
+def bounded_analysis(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not _analysis_slot.acquire(timeout=10):
+            abort(429, "Another analysis is in progress. Try again shortly.")
+        try:
+            return view(*args, **kwargs)
+        finally:
+            _analysis_slot.release()
+    return wrapped
 
 
 @app.route("/upload", methods=["POST"])
 @login_required
+@bounded_analysis
 def upload():
     """Process an uploaded retinal image through the full diagnostic pipeline."""
 
@@ -613,13 +634,25 @@ def upload():
     if request.form.get("patient_id") and (not patient_id or not get_patient(patient_id)):
         abort(404)
 
+    demographics = clinical.clinical_fields(request.form, age) if not patient_id else {}
+    demographics.update(name=name, age=age, gender=gender, diabetes_history=diabetes_history or "Not provided")
+    eye = request.form.get("eye") or None
+    camera = request.form.get("camera", "").strip()
+    if eye not in {None, "Left", "Right"} or len(camera) > 100:
+        abort(400)
+    try:
+        submission = str(uuid.UUID(request.form["submission_id"])) if request.form.get("submission_id") else str(uuid.uuid4())
+    except ValueError:
+        abort(400)
     today_str = datetime.now().strftime("%Y-%m-%d")
     upload_path: Path | None = None
     report_id = None
+    staged = []
+    commit_started = False
 
     try:
         # --- 2. Save uploaded image ----------------------------------------
-        safe_name = secure_filename(file.filename)
+        safe_name = "scan." + secure_filename(file.filename).split(".")[-1].lower()
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         upload_filename = f"{timestamp}_{secrets.token_hex(12)}_{safe_name}"
         upload_path = UPLOAD_DIR / upload_filename
@@ -668,26 +701,24 @@ def upload():
         )
         logger.info("Heatmap saved: %s", heatmap_path)
 
-        if not patient_id:
-            patient_id = add_patient(name=name, age=age, gender=gender,
-                                     diabetes_history=diabetes_history or "Not provided")
-
         # --- 6. Treatment recommendation -----------------------------------
         recommendation = get_treatment_recommendation(severity)
         logger.info("Recommendation: %s", recommendation)
 
         # --- 7. Upload files to Supabase Storage & save report -------------
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         img_remote = f"uploads/{upload_filename}"
         heat_remote = f"heatmaps/{Path(heatmap_path).name}" if heatmap_path else None
 
         upload_file(str(upload_path), BUCKET_IMAGES, img_remote)
+        staged.append((BUCKET_IMAGES, img_remote))
         if heatmap_path:
             upload_file(heatmap_path, BUCKET_HEATMAPS, heat_remote)
+            staged.append((BUCKET_HEATMAPS, heat_remote))
             attention = attention_path_for_heatmap(heatmap_path)
             if attention.is_file():
                 try:
                     upload_file(str(attention), BUCKET_HEATMAPS, f"heatmaps/{attention.name}")
+                    staged.append((BUCKET_HEATMAPS, f"heatmaps/{attention.name}"))
                 except Exception:
                     logger.warning("Scalar attention persistence unavailable", exc_info=True)
 
@@ -695,33 +726,19 @@ def upload():
         image_storage = f"{BUCKET_IMAGES}/{img_remote}"
         heatmap_storage = f"{BUCKET_HEATMAPS}/{heat_remote}" if heat_remote else ""
 
-        report_id = add_report(
-            patient_id=patient_id,
-            image_path=image_storage,
-            severity=severity,
-            confidence=confidence,
-            heatmap_path=heatmap_storage,
-            recommendation=recommendation,
-            llm_summary="(pending)",
-            date=today_str,
-        )
-        access.audit("upload", patient_id, report_id)
-        logger.info("Report saved with ID %d", report_id)
-
-        # Derive the visit snapshot from Reports. A stale or missing secondary
-        # Progression row must not change what the report says.
-        saved_report = {
-            "report_id": report_id, "patient_id": patient_id, "severity": severity,
-            "confidence": confidence, "date": today_str, "image_path": image_storage,
-            "heatmap_path": heatmap_storage, "recommendation": recommendation,
-            "llm_summary": "",
-        }
+        exam = dict(image_path=image_storage, severity=severity, confidence=confidence,
+                    heatmap_path=heatmap_storage, recommendation=recommendation, date=today_str,
+                    eye=eye, camera=camera or None, probabilities=prediction["probabilities"],
+                    model_sha256=model_fingerprint())
+        commit_started = True
+        saved = clinical.save_screening(patient_id, demographics, exam, submission)
+        report_id, patient_id = saved["report_id"], saved["patient_id"]
+        if saved["replayed"]:
+            clinical.discard_staged(staged)
+            return redirect(url_for("result", report_id=report_id))
+        saved_report = dict(exam, report_id=report_id, patient_id=patient_id)
         report_context = build_report_context(saved_report, {}, get_reports_for_patient(patient_id))
         progression_status = report_context["progression_status"]
-        try:
-            track_progression(patient_id, severity, visit_date=today_str, report_id=report_id)
-        except Exception:
-            logger.warning("Secondary progression record unavailable; examination saved", exc_info=True)
 
         # --- 10. Disease-spread simulation (Grad-CAM + progression trend) ---
         simulation_path = None
@@ -771,7 +788,12 @@ def upload():
         if report_id is not None:
             flash("The examination was saved, but some report assets could not be prepared. Open the report to review the recorded result or retry PDF export.", "warning")
             return redirect(url_for("result", report_id=report_id))
-        flash(f"Analysis failed: {exc}", "danger")
+        if not commit_started or (isinstance(exc, APIError) and exc.code in {"23505", "23503", "23514", "P0002"}):
+            clinical.discard_staged(staged)
+        if isinstance(exc, APIError) and exc.code == "23505":
+            flash("Duplicate record. Check the medical record number and use a follow-up scan.", "warning")
+        else:
+            flash("Analysis failed. Check the patient directory before retrying.", "danger")
         return redirect(url_for("index"))
 
 
@@ -842,8 +864,8 @@ def xai_explain(report_id: int):
     severity = int(report["severity"])
     confidence = float(report["confidence"])
 
-    probabilities = None
-    metadata = resolve_artifact(f"{BUCKET_REPORTS}/metadata/probabilities_{report_id}.json", REPORT_DIR)
+    probabilities = report.get("probabilities")
+    metadata = None if probabilities else resolve_artifact(f"{BUCKET_REPORTS}/metadata/probabilities_{report_id}.json", REPORT_DIR)
     if metadata:
         try:
             probabilities = json.loads(Path(metadata).read_text())
@@ -885,6 +907,7 @@ def xai_explain(report_id: int):
 
 @app.route("/xai/<int:report_id>/lime", methods=["POST"])
 @login_required
+@bounded_analysis
 def generate_lime(report_id: int):
     """On-demand genuine LIME explanation for the predicted class."""
     report = get_report(report_id)
@@ -1148,6 +1171,101 @@ def patient_detail(patient_id: int):
     )
 
 
+@app.route("/patient/<int:patient_id>/edit", methods=["GET", "POST"])
+@login_required
+def edit_patient(patient_id):
+    patient = get_patient(patient_id)
+    if not patient:
+        abort(404)
+    access.audit("edit_patient", patient_id)
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        age = request.form.get("age", type=int)
+        gender = request.form.get("gender")
+        if not name or age is None or not 0 <= age <= 150 or gender not in {"Male", "Female", "Other"}:
+            abort(400, "Check patient details.")
+        fields = clinical.clinical_fields(request.form, age)
+        fields.update(name=name, age=age, gender=gender,
+                      diabetes_history=request.form.get("diabetes_history", "").strip() or "Not provided")
+        clinical.change_patient(patient_id, "edit", fields)
+        return redirect(url_for("patient_detail", patient_id=patient_id))
+    duplicates = (database.visible("patients").eq("age", patient["age"])
+                  .eq("gender", patient["gender"]).neq("patient_id", patient_id)
+                  .eq("name", patient["name"]).limit(10).execute().data)
+    return render_template("edit_patient.html", patient=patient, duplicates=duplicates)
+
+
+@app.route("/patients/archived")
+@admin_required
+def archived():
+    rows = clinical.archived_patients()
+    access.audit("archive_list", record_ids=[row["patient_id"] for row in rows])
+    return render_template("archived.html", patients=rows)
+
+
+@app.post("/patient/<int:patient_id>/lifecycle")
+@admin_required
+def patient_lifecycle(patient_id):
+    action = request.form.get("action")
+    if action not in {"archive", "restore", "merge"}:
+        abort(400)
+    if action == "merge":
+        target_id = request.form.get("target_id", type=int)
+        source = get_patient(patient_id)
+        target = get_patient(target_id) if target_id and target_id != patient_id else None
+        if not source or not target:
+            abort(400, "Choose a different active patient in this organization.")
+        if request.form.get("confirm") != f"{patient_id}->{target_id}":
+            access.audit("merge_preview", patient_id, record_ids=[target_id])
+            return render_template("merge.html", source=source, target=target)
+        clinical.change_patient(patient_id, action, {"target_revision": request.form.get("target_revision", type=int)}, target_id)
+        return redirect(url_for("patient_detail", patient_id=target_id))
+    if request.form.get("confirm") != str(patient_id):
+        abort(400, "Confirm the patient ID.")
+    clinical.change_patient(patient_id, action, {})
+    return redirect(url_for("patients_list"))
+
+
+@app.get("/patient/<int:patient_id>/fhir")
+@login_required
+def export_fhir(patient_id):
+    patient = get_patient(patient_id)
+    if not patient:
+        abort(404)
+    access.audit("fhir_export", patient_id)
+    return clinical.fhir_bundle(patient, get_reports_for_patient(patient_id))
+
+
+@app.route("/report/<int:report_id>/reviews", methods=["GET", "POST"])
+@login_required
+def reviews(report_id):
+    report = get_report(report_id)
+    if not report or not normalize_report(report)["model_used"]:
+        abort(404)
+    pid = report["patient_id"]
+    patient = get_patient(pid)
+    if not patient:
+        abort(404)
+    access.audit("sign_attempt" if request.method == "POST" else "reviews", pid, report_id)
+    if request.method == "POST":
+        context = build_report_context(report, patient, get_reports_for_patient(pid))
+        with tempfile.TemporaryDirectory() as directory:
+            clinical.sign_report(report, context, lambda ctx: Path(_render_pdf(ctx, directory)))
+        access.audit("signed", pid, report_id)
+        return redirect(url_for("reviews", report_id=report_id))
+    return render_template("reviews.html", report=normalize_report(report), patient=patient,
+                           versions=clinical.versions(report_id))
+
+
+@app.get("/report/<int:report_id>/reviews/<int:version_id>")
+@login_required
+def signed_pdf(report_id, version_id):
+    report = get_report(report_id)
+    if not report:
+        abort(404)
+    return clinical.download_version(report, version_id)
+
+
 @app.route("/report/<int:report_id>/regenerate", methods=["POST"])
 @login_required
 def regenerate_report(report_id: int):
@@ -1182,6 +1300,16 @@ def _build_report_pdf(report: dict) -> str | None:
     if patient is None:
         return None
     context = build_report_context(report, dict(patient), get_reports_for_patient(report["patient_id"]))
+    pdf_path = _render_pdf(context, REPORT_DIR)
+    try:
+        upload_file(pdf_path, BUCKET_REPORTS, f"pdfs/{Path(pdf_path).name}")
+    except Exception:
+        logger.warning("PDF generated but storage upload failed for report %s", report.get("report_id"), exc_info=True)
+    return pdf_path
+
+
+def _render_pdf(context, directory):
+    report, patient = context["report"], context["patient"]
     heatmap = resolve_artifact(report.get("heatmap_path"), HEATMAP_DIR)
     image = resolve_artifact(report.get("image_path"), UPLOAD_DIR)
     sim = None
@@ -1189,20 +1317,15 @@ def _build_report_pdf(report: dict) -> str | None:
         ensure_simulation_for_report(report, context["progression"])
         sim_name = simulation_filename_for_image(report.get("image_path"))
         sim = Path(config.SIMULATION_DIR) / sim_name if sim_name else None
-    pdf_path = generate_pdf(
+    return generate_pdf(
         report_id=int(report["report_id"]), patient=dict(patient),
         severity=report["severity"], severity_label=report["severity_label"],
         confidence=report["confidence"], recommendation=context["recommendation"],
         llm_summary=context["llm_summary"], heatmap_path=heatmap,
         image_path=image, simulation_path=str(sim) if sim and sim.exists() else None,
-        report_date=str(report.get("date") or ""), output_dir=str(REPORT_DIR),
+        report_date=str(report.get("date") or ""), output_dir=str(directory),
         report_context=context,
     )
-    try:
-        upload_file(pdf_path, BUCKET_REPORTS, f"pdfs/{pdf_filename(report['report_id'])}")
-    except Exception:
-        logger.warning("PDF generated but storage upload failed for report %s", report.get("report_id"), exc_info=True)
-    return pdf_path
 
 
 @app.route("/download/<int:report_id>")
@@ -1217,7 +1340,7 @@ def download_report(report_id: int):
     if not normalize_report(report)["model_used"]:
         flash("This record has no valid model prediction. A diagnostic PDF is unavailable.", "warning")
         return redirect(url_for("result", report_id=report_id))
-    filename = pdf_filename(report_id)
+    filename = pdf_filename(report_id, report.get("patient_revision"))
     pdf_path = Path(REPORT_DIR) / filename
     if not pdf_path.is_file() or not pdf_path.stat().st_size:
         restored = resolve_artifact(f"{BUCKET_REPORTS}/pdfs/{filename}", REPORT_DIR)

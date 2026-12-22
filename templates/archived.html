@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Archived patients{% endblock %}
+{% block content %}
+<h1>Archived patients</h1>
+<p>Restored records are visible to administrators until assigned.</p>
+{% for p in patients %}
+<form class="card" method="post" action="{{ url_for('patient_lifecycle', patient_id=p.patient_id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="revision" value="{{ p.revision }}">
+  <input type="hidden" name="confirm" value="{{ p.patient_id }}">
+  {{ p.name }} #{{ p.patient_id }} · {{ p.archived_at[:10] }}
+  <button name="action" value="restore" class="btn">Restore</button>
+</form>
+{% else %}<p>No archived patients.</p>{% endfor %}
+{% endblock %}

@@ -24,7 +24,7 @@ import simulation
 
 
 class DatabaseAuditTests(unittest.TestCase):
-    def test_public_list_helpers_and_adapter_fetch_all_pages(self):
+    def test_public_list_helpers_fetch_all_pages(self):
         rows = [{"report_id": i, "patient_id": i} for i in range(1205)]
         class Query:
             def __init__(self): self.start = self.end = 0
@@ -36,8 +36,7 @@ class DatabaseAuditTests(unittest.TestCase):
         backend = SimpleNamespace(table=lambda _: Query())
         with patch.object(database, "_get_sb", return_value=backend):
             for get in [database.get_all_reports, database.get_all_patients_with_reports,
-                        lambda: database.get_reports_for_patient(5), lambda: database.get_progression_history(5),
-                        lambda: database._SupabasePseudoConn(backend).execute("SELECT * FROM Patients ORDER BY patient_id DESC").fetchall()]:
+                        lambda: database.get_reports_for_patient(5), lambda: database.get_progression_history(5)]:
                 self.assertEqual(len(get()), 1205)
 
     def test_storage_search_finds_objects_beyond_first_page(self):

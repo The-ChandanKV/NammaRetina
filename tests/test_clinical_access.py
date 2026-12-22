@@ -120,6 +120,13 @@ class ClinicalAccessTests(unittest.TestCase):
             self.assertEqual(self.client.post("/signin", data=form).status_code, 429)
             self.assertEqual(verify.call_count, 6)
 
+    def test_fonts_limited_to_public_landing_page(self):
+        for path in ["/", "/login"]:
+            with self.client.get(path) as response:
+                policy = response.headers["Content-Security-Policy"]
+            for domain in ["https://fonts.googleapis.com", "https://fonts.gstatic.com"]:
+                self.assertEqual(domain in policy, path == "/")
+
     def test_https_headers_and_cookie(self):
         response = web.app.test_client().get("/login", base_url="https://localhost")
         self.assertIn("Secure", response.headers["Set-Cookie"])
@@ -130,6 +137,13 @@ class ClinicalAccessTests(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
         self.assertEqual(response.headers["X-Frame-Options"], "DENY")
         self.assertIn("max-age", response.headers["Strict-Transport-Security"])
+
+    def test_server_limit_does_not_send_plaintext_email(self):
+        self.sb.rpc.return_value.execute.return_value.data = False
+        with patch.dict(os.environ, APP_ENV="production"):
+            response = self.client.post("/login", data={"csrf_token": "token", "email": "test@example.org"})
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("test@example.org", str(self.sb.rpc.call_args))
 
     def test_weak_key_fails_at_startup(self):
         with patch.object(config, "SECRET_KEY", "short"), self.assertRaises(RuntimeError):

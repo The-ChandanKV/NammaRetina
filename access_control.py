@@ -1,4 +1,6 @@
 """Session, audit and request controls for the clinical application."""
+import hashlib
+import hmac
 import os
 import time
 from collections import OrderedDict, deque
@@ -6,7 +8,7 @@ from datetime import timedelta
 from threading import Lock
 
 from flask.sessions import SecureCookieSessionInterface
-from flask import abort, redirect, request, session, url_for
+from flask import current_app, abort, redirect, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
@@ -69,12 +71,20 @@ def refresh_access():
         return redirect(url_for("signin"))
 
 
-# Bounded rolling windows for the single-worker free deployment.
+# Use local rolling windows for development without a Postgres service.
 _windows = OrderedDict()
 _lock = Lock()
 
 
 def limit(key, attempts, seconds=60):
+    if os.getenv("RENDER") or os.getenv("APP_ENV") == "production":
+        bucket = hmac.new(current_app.secret_key.encode(), repr(key).encode(), hashlib.sha256).hexdigest()
+        allowed = database._get_sb().rpc("consume_limit", {
+            "bucket_key": bucket, "lifetime": seconds, "maximum": attempts
+        }).execute().data
+        if allowed is not True:
+            abort(429, description="Too many attempts. Please try again later.")
+        return
     now = time.monotonic()
     with _lock:
         window = _windows.setdefault(key, deque())

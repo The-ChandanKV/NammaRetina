@@ -68,9 +68,10 @@ def report_order(report: dict) -> tuple[str, int]:
     return str(report.get("date") or "")[:10], int(report.get("report_id") or 0)
 
 
-def pdf_filename(report_id: int) -> str:
+def pdf_filename(report_id: int, revision=None) -> str:
     """Version caches so older PDFs cannot bypass the standardized renderer."""
-    return f"report_{int(report_id)}_v{REPORT_FORMAT_VERSION}.pdf"
+    suffix = f"_r{int(revision)}" if revision else ""
+    return f"report_{int(report_id)}_v{REPORT_FORMAT_VERSION}{suffix}.pdf"
 
 
 def build_report_context(report: dict, patient: dict, reports: list[dict]) -> dict:
@@ -78,6 +79,7 @@ def build_report_context(report: dict, patient: dict, reports: list[dict]) -> di
     # Filter by patient as well as date/ID; never include a subsequent visit.
     history = [normalize_report(row) for row in reports or []
                if row.get("patient_id") in (None, current.get("patient_id"))
+               and row.get("eye") == current.get("eye")
                and row.get("report_id") != current.get("report_id")
                and report_order(row) <= report_order(current)]
     history.append(current)

@@ -35,3 +35,7 @@ Colab Notebooks
 MAJORR_MAY.pdf
 *.log
 .cursor
+
+/uploads/
+/heatmaps/
+/reports/

@@ -43,7 +43,8 @@ MODEL_NAME = "efficientnetb0_dr.keras"
 MODEL_PATH = os.path.join(MODEL_DIR, MODEL_NAME)
 # Optional: download weights at boot (Google Drive uc?id=… or any direct HTTPS URL)
 MODEL_URL = os.getenv("MODEL_URL", "").strip()
-MODEL_SHA256 = os.getenv("MODEL_SHA256", "").strip().lower()
+PRODUCTION_MODEL_SHA256 = "9e7afafdf822c4ced844a503c9ffe4dd6c1a5278064976b9c5a1808ef7296fb0"
+MODEL_SHA256 = os.getenv("MODEL_SHA256", "").strip().lower() or PRODUCTION_MODEL_SHA256
 MODEL_LITE_PATH = os.getenv("MODEL_LITE_PATH", "").strip()
 
 # DR Severity Labels
@@ -94,12 +95,9 @@ TREATMENT_RECOMMENDATIONS = {
 # =============================================================================
 # Flask Configuration
 # =============================================================================
-# NOTE: the app uses raw sqlite3 against database.db (see database.py), not
-# SQLAlchemy — so no SQLALCHEMY_* settings are defined here.
+# Flask startup rejects the placeholder, empty keys and keys shorter than 32 characters.
 _DEFAULT_SECRET_KEY = "nammaretina-secret-key-change-in-production"
 SECRET_KEY = os.getenv("SECRET_KEY", _DEFAULT_SECRET_KEY)
-# True when no SECRET_KEY was provided via the environment. app.py warns on this
-# because sessions (and therefore logins) are insecure with the shared default.
 SECRET_KEY_IS_DEFAULT = SECRET_KEY == _DEFAULT_SECRET_KEY
 # Debug is OFF unless FLASK_DEBUG is explicitly truthy — never ship debug=True.
 DEBUG = os.getenv("FLASK_DEBUG", "").lower() in {"1", "true", "yes", "on"}

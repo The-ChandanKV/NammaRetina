@@ -80,11 +80,11 @@ obtained 77.56% on the same validation partition. This comparison includes fixin
 pretrained normalization-state finalization, and does not recreate the missing
 historical trained artifact.
 
-The candidate is locally available at
+The historical experiment wrote its candidate to
 `training/outputs/cpu_candidate/efficientnetb0_dr.keras` (about 18.08 MiB). Its SHA256 is
 `839b2f9c88a60b2273d5043f9a5eb53634c03d86da464a7aa589e4d54097803b`.
 Committed metrics and experiment metadata are in [results/](results/); image data
-and weights remain local and ignored. Load, prediction, and genuine Grad-CAM
+and weights are excluded from Git. The archive is absent from this checkout. Load, prediction, and genuine Grad-CAM
 smoke checks passed with TensorFlow 2.16.2 / Keras 3.3.3.
 
 ## Dataset
@@ -187,6 +187,12 @@ difference as a validated improvement. An APTOS test score alone also does not
 establish clinical accuracy or generalization to other cameras or populations.
 
 ## Render production steps
+
+The deployed artifact uses SHA-256 `9e7afafdf822c4ced844a503c9ffe4dd6c1a5278064976b9c5a1808ef7296fb0`.
+The CPU candidate and follow-up ensemble are historical experiments. Their validation and test scores
+apply only to the artifacts recorded in the experiment metadata. A new model release requires a reviewed
+change to PRODUCTION_MODEL_SHA256 in config.py alongside the model URL and checksum.
+
 
 1. Keep the selected `.keras` file and its metrics together. Do not commit image
    data or trained weights to Git. Compare validation results and every class's

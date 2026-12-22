@@ -4,9 +4,7 @@ NammaRetina - Database Layer (Supabase)
 All data operations now go through the Supabase Python client using the
 service-role key (bypasses RLS for server-side use).
 
-Public API is identical to the old SQLite version so all callers
-(app.py, progression.py, etc.) need zero changes to their call sites.
-Rows are returned as plain dicts instead of sqlite3.Row objects.
+Clinical web reads use assignment-scoped views. Offline tools use service credentials.
 """
 
 from __future__ import annotations
@@ -299,7 +297,7 @@ def add_progression_record(
     return int(row["progression_id"])
 
 
-def get_progression_history(patient_id: int, db_path=None) -> list[dict]:
+def get_progression_history(patient_id: int, db_path=None, *, descending=False) -> list[dict]:
     """Get the progression history for a patient, oldest first."""
     _reject_local_db(db_path)
     sb = _get_sb()
@@ -309,8 +307,8 @@ def get_progression_history(patient_id: int, db_path=None) -> list[dict]:
         sb.table("progression")
         .select("*")
         .eq("patient_id", patient_id)
-        .order("date", desc=False)
-        .order("progression_id", desc=False)
+        .order("date", desc=descending)
+        .order("progression_id", desc=descending)
     )
     if has_request_context():
         query = query.eq("org_id", session["org_id"])
@@ -461,7 +459,7 @@ BUCKET_REPORTS  = "reports"
 SIGNED_URL_EXPIRY = 60
 
 
-def upload_file(local_path: str, bucket: str, remote_path: str) -> str:
+def upload_file(local_path: str, bucket: str, remote_path: str, *, overwrite=True) -> str:
     """
     Upload a local file to a Supabase Storage bucket.
     Returns the remote storage path (e.g. 'uploads/2024_scan.jpg').
@@ -483,7 +481,7 @@ def upload_file(local_path: str, bucket: str, remote_path: str) -> str:
         sb.storage.from_(bucket).upload(
             path=remote_path,
             file=data,
-            file_options={"content-type": content_type, "upsert": "true"},
+            file_options={"content-type": content_type, "upsert": "true" if overwrite else "false"},
         )
         logger.info("Uploaded %s → %s/%s", local_path, bucket, remote_path)
     except Exception as exc:
@@ -568,106 +566,6 @@ def storage_object_exists(storage_path: str) -> bool:
         return False
 
 
-# ── Compatibility: add_report uses raw conn in app.py in one place ────────────
-# app.py does:  conn.execute("UPDATE Reports SET llm_summary=? WHERE report_id=?")
-# We patch that by making the "connection" object returned by get_connection()
-# support that one UPDATE pattern through __getattr__ trickery.
-
-class _SupabasePseudoConn:
-    """Thin wrapper around Supabase client that mimics the sqlite3 Connection
-    interface used in app.py for the LLM summary update and dashboard queries."""
-
-    def __init__(self, sb: Client):
-        self._sb = sb
-
-    # ── context-manager support ──────────────────────────────────────────────
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        pass
-
-    def close(self):
-        pass   # no-op; Supabase client is stateless
-
-    def commit(self):
-        pass   # auto-committed by Supabase
-
-    # ── execute shim ─────────────────────────────────────────────────────────
-    def execute(self, sql: str, params: tuple = ()):
-        """Handle the specific SQL patterns used directly in app.py."""
-        sql_clean = sql.strip().upper()
-
-        # UPDATE Reports SET llm_summary = ? WHERE report_id = ?
-        if sql_clean.startswith("UPDATE REPORTS SET LLM_SUMMARY"):
-            llm_summary, report_id = params
-            self._sb.table("reports").update({"llm_summary": llm_summary}).eq("report_id", report_id).execute()
-            return _FakeResult([])
-
-        # SELECT * FROM Reports WHERE report_id = ?
-        if sql_clean.startswith("SELECT * FROM REPORTS WHERE REPORT_ID"):
-            report_id = params[0]
-            result = self._sb.table("reports").select("*").eq("report_id", report_id).limit(1).execute()
-            return _FakeResult(result.data or [])
-
-        # SELECT * FROM PATIENTS WHERE patient_id = ?
-        if sql_clean.startswith("SELECT * FROM PATIENTS WHERE PATIENT_ID"):
-            patient_id = params[0]
-            result = self._sb.table("patients").select("*").eq("patient_id", patient_id).limit(1).execute()
-            return _FakeResult(result.data or [])
-
-        # SELECT * FROM PROGRESSION WHERE PATIENT_ID = ? ORDER BY DATE ASC
-        if "FROM PROGRESSION WHERE PATIENT_ID" in sql_clean:
-            patient_id = params[0]
-            query = (
-                self._sb.table("progression")
-                .select("*")
-                .eq("patient_id", patient_id)
-                .order("date", desc="ORDER BY DATE DESC" in sql_clean)
-                .order("progression_id", desc="ORDER BY DATE DESC" in sql_clean)
-            )
-            return _FakeResult(_fetch_all(query))
-
-        # SELECT * FROM PATIENTS ORDER BY PATIENT_ID DESC
-        if "FROM PATIENTS ORDER BY PATIENT_ID DESC" in sql_clean:
-            query = self._sb.table("patients").select("*").order("patient_id", desc=True)
-            return _FakeResult(_fetch_all(query))
-
-        # SELECT * FROM REPORTS WHERE PATIENT_ID = ? ORDER BY DATE DESC
-        if "FROM REPORTS WHERE PATIENT_ID" in sql_clean and "ORDER BY DATE DESC" in sql_clean:
-            patient_id = params[0]
-            query = (
-                self._sb.table("reports")
-                .select("*")
-                .eq("patient_id", patient_id)
-                .order("date", desc=True)
-                .order("report_id", desc=True)
-            )
-            return _FakeResult(_fetch_all(query))
-
-        raise NotImplementedError("Unsupported query in Supabase compatibility adapter")
-
-
-class _FakeResult:
-    """Mimic sqlite3.Cursor with fetchone() / fetchall()."""
-    def __init__(self, data: list):
-        self._data = data
-
-    def fetchone(self):
-        return self._data[0] if self._data else None
-
-    def fetchall(self):
-        return self._data
-
-
-def get_connection(db_path=None):
-    """Return a pseudo-connection that routes SQL to Supabase."""
-    _reject_local_db(db_path)
-    if has_request_context():
-        raise RuntimeError("Use scoped repositories for web requests")
-    return _SupabasePseudoConn(_get_sb())
-
-
 def _reject_local_db(db_path):
     if db_path is not None:
         raise ValueError("SQLite db_path is no longer supported. Use an isolated Supabase test backend.")
@@ -675,7 +573,7 @@ def _reject_local_db(db_path):
 
 # Re-export so progression.py import still works
 __all__ = [
-    "DB_PATH", "get_connection", "init_db",
+    "DB_PATH", "init_db",
     "add_patient", "get_patient",
     "add_report", "get_report", "update_report_llm_summary",
     "get_reports_for_patient",

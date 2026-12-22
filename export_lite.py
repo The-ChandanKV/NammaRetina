@@ -14,7 +14,14 @@ from model_loader import ensure_model_file, file_sha256
 
 
 def export(output):
-    source = ensure_model_file()
+    if config.MODEL_SHA256 != config.PRODUCTION_MODEL_SHA256:
+        raise ValueError("MODEL_SHA256 must match the reviewed production pin in config.py")
+    mounted = Path("/weights") / config.MODEL_NAME
+    source_path = mounted if mounted.is_file() else Path(config.MODEL_PATH)
+    if not config.MODEL_URL and not source_path.is_file():
+        print("WARNING: redirect-only image. Clinical startup requires MODEL_URL or a weights build context.", flush=True)
+        return
+    source = ensure_model_file(source_path)
     model = tf.keras.models.load_model(str(source), compile=False)
     if model.input_shape != (None, 224, 224, 3) or model.output_shape != (None, 5):
         raise ValueError("The model does not match the retinal classifier contract")

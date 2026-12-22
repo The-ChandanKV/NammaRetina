@@ -20,6 +20,8 @@
     </div>
   </div>
   <div style="display:flex;gap:.55rem;flex-wrap:wrap">
+    <a class="btn" href="{{ url_for('edit_patient', patient_id=patient.patient_id) }}">Edit patient</a>
+    <a class="btn" href="{{ url_for('export_fhir', patient_id=patient.patient_id) }}">Export FHIR</a>
     <a id="btn-add-scan" class="btn" href="{{ url_for('index', patient_id=patient.patient_id) }}">+ Follow-up scan</a>
     {% if latest_report and latest_pdf_ready %}
     <a id="btn-export-latest" class="btn btn-primary" href="{{ url_for('download_report', report_id=latest_report.report_id) }}">Export PDF Report</a>
@@ -138,11 +140,11 @@
 <div class="card">
   <h3>Scan history detail</h3>
   <div class="table-wrap"><table>
-    <thead><tr><th>Report</th><th>Date</th><th>Scan</th><th>Grad-CAM</th><th>Severity</th><th>Confidence</th><th>Recommendation</th><th></th></tr></thead>
+    <thead><tr><th>Report</th><th>Date</th><th>Eye</th><th>Scan</th><th>Grad-CAM</th><th>Severity</th><th>Confidence</th><th>Recommendation</th><th></th></tr></thead>
     <tbody>
     {% for r in reports %}
     <tr>
-      <td>#{{ r.report_id }}</td><td>{{ r.date }}</td>
+      <td>#{{ r.report_id }}</td><td>{{ r.date }}</td><td>{{ r.eye or 'Unspecified' }}</td>
       <td>{% if r.image_path %}<a href="{{ url_for('result', report_id=r.report_id) }}"><img class="thumb" src="{{ r.image_path|file_url(r.report_id) }}" alt="Scan" loading="lazy"></a>{% else %}<span class="muted">Unavailable</span>{% endif %}</td>
       <td>{% if r.heatmap_path %}<a href="{{ url_for('result', report_id=r.report_id) }}"><img class="thumb" src="{{ r.heatmap_path|file_url(r.report_id) }}" alt="Heatmap" loading="lazy"></a>{% else %}<span class="muted">Unavailable</span>{% endif %}</td>
       <td><span class="sev sev-{{ r.severity }}">{{ dr_classes.get(r.severity, 'Unknown') if r.confidence and r.confidence > 0 else 'Analysis unavailable' }}</span></td>
@@ -152,7 +154,7 @@
         <a class="btn btn-sm" href="{{ url_for('result', report_id=r.report_id) }}">View</a>
         {% if r.model_used %}<a class="btn btn-sm" href="{{ url_for('download_report', report_id=r.report_id) }}">PDF</a>{% endif %}</td>
     </tr>
-    {% else %}<tr><td colspan="8" class="empty">No scans recorded.</td></tr>
+    {% else %}<tr><td colspan="9" class="empty">No scans recorded.</td></tr>
     {% endfor %}
     </tbody></table></div>
 </div>

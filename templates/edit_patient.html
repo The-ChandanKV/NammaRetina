@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}Edit patient #{{ patient.patient_id }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Edit patient #{{ patient.patient_id }}</h1>
+<a class="btn" href="{{ url_for('patient_detail', patient_id=patient.patient_id) }}">Cancel</a></div>
+<form class="card" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="revision" value="{{ patient.revision }}">
+  <div class="form-row">
+    <div><label for="name">Name</label><input id="name" name="name" required value="{{ patient.name }}"></div>
+    <div><label for="age">Age</label><input id="age" name="age" type="number" min="0" max="150" required value="{{ patient.age }}"></div>
+    <div><label for="gender">Gender</label><select id="gender" name="gender">
+      {% for g in ['Male','Female','Other'] %}<option {{ 'selected' if g == patient.gender }}>{{ g }}</option>{% endfor %}
+    </select></div>
+  </div>
+  {% include 'partials/clinical_fields.html' %}
+  <div class="field"><label for="history">Diabetes history</label><textarea id="history" name="diabetes_history">{{ patient.diabetes_history or '' }}</textarea></div>
+  <button class="btn btn-primary">Save changes</button>
+</form>
+{% if duplicates %}
+<section class="card"><h2>Possible duplicates</h2>
+{% for row in duplicates %}<a class="btn" href="{{ url_for('patient_detail', patient_id=row.patient_id) }}">{{ row.name }} #{{ row.patient_id }}</a>{% endfor %}
+</section>
+{% endif %}
+{% if session.role == 'admin' %}
+<section class="card">
+  <h2>Manage record</h2>
+  <form method="post" action="{{ url_for('patient_lifecycle', patient_id=patient.patient_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="revision" value="{{ patient.revision }}">
+    <div class="field"><label for="target">Patient ID to keep</label><input id="target" type="number" min="1" name="target_id" required></div>
+    <button class="btn" name="action" value="merge">Review merge</button>
+  </form>
+  <form method="post" action="{{ url_for('patient_lifecycle', patient_id=patient.patient_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="revision" value="{{ patient.revision }}">
+    <div class="field"><label for="confirm">Enter {{ patient.patient_id }} to archive this record and remove its assignment</label>
+      <input id="confirm" name="confirm" required pattern="{{ patient.patient_id }}"></div>
+    <button class="btn" name="action" value="archive">Archive patient</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

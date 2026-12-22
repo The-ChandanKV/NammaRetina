@@ -45,7 +45,7 @@ def generate_pdf(
     patient = context["patient"]
     out_dir = Path(output_dir or Path(__file__).resolve().parent / "reports")
     out_dir.mkdir(parents=True, exist_ok=True)
-    pdf_path = out_dir / pdf_filename(report_id)
+    pdf_path = out_dir / pdf_filename(report_id, report.get("patient_revision"))
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle("NRTitle", parent=styles["Title"], fontSize=23,
                               textColor=colors.HexColor("#008b80"), alignment=TA_CENTER))
@@ -106,6 +106,13 @@ def generate_pdf(
         ("Patient ID", "patient_id"), ("Name", "name"), ("Age", "age"),
         ("Gender", "gender"), ("Diabetes history", "diabetes_history"),
     ]])
+    for field, label in [("mrn", "Medical record number"), ("diabetes_type", "Diabetes type"),
+                         ("diabetes_years", "Years with diabetes"), ("hba1c", "HbA1c (%)")]:
+        if patient.get(field) is not None:
+            elements.append(text(f"{label}: {patient[field]}"))
+    elements.append(text(f"Eye: {report.get('eye') or 'Unspecified'} | Camera: {report.get('camera') or 'Unspecified'}"))
+    if report.get("model_sha256"):
+        elements.append(text(f"Model SHA-256: {report['model_sha256']}", True))
     heading("screening")
     data_table([
         ("Classification", report["severity_label"]),
@@ -123,6 +130,22 @@ def generate_pdf(
     heading("history")
     elements.append(text(context["longitudinal"]["summary"]))
     if context["progression"]:
+        if len(context["progression"]) > 1:
+            from reportlab.graphics.shapes import Drawing, String, Line, Circle
+            visits = context["progression"]
+            chart = Drawing(width, 90)
+            for grade in range(5):
+                y = 17 + grade * 15
+                chart.add(String(0, y - 3, str(grade), fontSize=8))
+                chart.add(Line(15, y, width, y, strokeColor=colors.HexColor("#dfe7ef")))
+            for i, visit in enumerate(visits):
+                x = 16 + i * (width - 20) / (len(visits) - 1)
+                y = 17 + visit["current_severity"] * 15
+                if i:
+                    chart.add(Line(last_x, last_y, x, y, strokeColor=colors.teal))
+                chart.add(Circle(x, y, 2, fillColor=colors.teal, strokeColor=colors.teal))
+                last_x, last_y = x, y
+            elements.extend([text("Recorded grade by visit, oldest to newest", True), chart])
         data_table([("Report", "Date", "Grade", "Recorded change")] + [
             (f"#{row['report_id']}", row["date"], f"{row['current_severity']}/4", row["status"])
             for row in context["progression"]
@@ -140,6 +163,12 @@ def generate_pdf(
     heading("supplemental")
     elements.append(text(context["llm_summary"] or "No supplementary AI explanation is stored for this examination."))
     elements.append(text("Supplementary AI text is stored narrative and requires clinician review. The standardized interpretation above is based on recorded examination fields.", True))
+    review = context.get("review")
+    if review:
+        elements.append(text(f"Clinician attestation by {review['reviewer']} at {review['signed_at']}"))
+        elements.append(text(review["note"]))
+    else:
+        elements.append(text("Unsigned screening report", True))
     elements.append(text(context["disclaimer"], True))
 
     def footer(canvas, doc):

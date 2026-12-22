@@ -7,6 +7,7 @@
     <h1>Patients</h1>
     <p class="page-sub">{{ total_patients }} patients on this page</p>
   </div>
+  {% if session.role == 'admin' %}<a class="btn" href="{{ url_for('archived') }}">Archived patients</a>{% endif %}
   <a id="btn-new-scan" href="{{ url_for('index') }}" class="btn btn-primary">New Screening</a>
 </div>
 

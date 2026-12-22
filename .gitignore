@@ -61,3 +61,7 @@ training/runs/
 # Generated evaluation artifacts (keep .gitkeep)
 evaluation_runs/*/
 !evaluation_runs/.gitkeep
+
+/uploads/
+/heatmaps/
+/reports/

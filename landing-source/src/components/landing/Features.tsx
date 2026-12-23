@@ -40,9 +40,9 @@ const features: Feature[] = [
   },
   {
     icon: Waves,
-    title: "Retinal Progression Visualization",
+    title: "Illustrative attention map",
     description:
-      "Explore illustrative disease-progression visualizations that support educational and clinical discussion.",
+      "See how the simulation remaps Grad-CAM highlights using recorded grade changes.",
     note: "Illustrative simulation — not a validated forecast.",
     span: "lg:col-span-2",
   },
@@ -50,7 +50,7 @@ const features: Feature[] = [
     icon: Sparkles,
     title: "AI-Assisted Report Interpretation",
     description:
-      "Generate readable explanations and supporting clinical information using integrated language-model capabilities.",
+      "Reports use rule-based text by default. An optional language model can explain the recorded scores.",
   },
   {
     icon: FileDown,

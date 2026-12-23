@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import os
 
-from config import DR_CLASSES
+from config import DR_CLASSES, LLM_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -52,20 +52,14 @@ def _build_user_prompt(severity: int, confidence: float, progression_status: str
 
 def _call_gemini(user_prompt: str) -> str:
     """Call Google Gemini API."""
-    import google.generativeai as genai
+    from google import genai
 
-    api_key = os.getenv("GEMINI_API_KEY", "")
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel(os.getenv("LLM_MODEL", "gemini-1.5-flash"))
-    response = model.generate_content(
-        f"{_SYSTEM_PROMPT}\n\n{user_prompt}",
-        request_options={"timeout": 20},
-        generation_config=genai.GenerationConfig(
-            max_output_tokens=300,
-            temperature=0.4,
-        ),
-    )
-    return response.text.strip()
+    with genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"timeout": 20000}) as client:
+        response = client.models.generate_content(
+            model=LLM_MODEL, contents=user_prompt,
+            config={"system_instruction": _SYSTEM_PROMPT, "max_output_tokens": 300, "temperature": 0.4},
+        )
+        return (response.text or "").strip()
 
 
 def _call_openai(user_prompt: str) -> str:

@@ -308,8 +308,31 @@ class RegressionTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             self.assertNotIn("user_id", session)
 
+    def test_benchmark_requires_matching_classifier(self):
+        self.login(role="admin")
+        self.patch(web, "model_fingerprint", return_value=config.PRODUCTION_MODEL_SHA256)
+        response = self.client.get("/evaluation")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"IDRiD", response.data)
+        self.assertIn(b"Severe 0/19", response.data)
+        self.assertIn(b"Proliferative 4/13", response.data)
+        self.patch(web, "model_fingerprint", return_value="different-model")
+        self.assertNotIn(b"IDRiD", self.client.get("/evaluation").data)
+
+    def test_low_quality_rejected_before_prediction_and_storage(self):
+        self.login()
+        predict = self.patch(web, "predict_severity")
+        upload = self.patch(web, "upload_file")
+        save = self.patch(web.clinical, "save_screening")
+        self.assertEqual(self.client.post("/upload", data=self.form()).status_code, 302)
+        predict.assert_not_called()
+        upload.assert_not_called()
+        save.assert_not_called()
+        self.assertEqual(list(web.UPLOAD_DIR.iterdir()), [])
+
     def test_missing_model_does_not_create_records(self):
         self.login()
+        self.patch(web, "quality_issue", return_value=None)
         self.patch(web, "predict_severity", return_value={"model_used": False})
         create = self.patch(database, "add_patient")
         save = self.patch(web.clinical, "save_screening")
@@ -329,6 +352,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_followup_preserves_id_and_actual_model_scores(self):
         self.login()
+        self.patch(web, "quality_issue", return_value=None)
         self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
         self.patch(web, "get_report", return_value=self.report)
@@ -392,7 +416,7 @@ class RegressionTests(unittest.TestCase):
         self.patch(web, "restore_lime", return_value=None)
         self.patch(web, "get_report", return_value=self.report)
         def download(storage, destination):
-            self.assertEqual(storage, "reports/pdfs/report_7_v5.pdf")
+            self.assertEqual(storage, "reports/pdfs/report_7_v6.pdf")
             Path(destination).write_bytes(b"%PDF-offline-test")
             return str(destination)
         self.patch(web, "download_storage_file", side_effect=download)
@@ -424,7 +448,7 @@ class RegressionTests(unittest.TestCase):
         upload = self.patch(web, "upload_file")
         response = self.client.post("/report/7/regenerate", data={"csrf_token": "test-csrf"})
         self.assertEqual(response.location, "/result/7")
-        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v5.pdf")
+        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v6.pdf")
 
     def test_missing_pdf_is_rebuilt_on_download(self):
         self.login()
@@ -441,7 +465,7 @@ class RegressionTests(unittest.TestCase):
         response = self.client.get("/download/7")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, b"%PDF-rebuilt")
-        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v5.pdf")
+        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v6.pdf")
         response.close()
 
     def test_legacy_placeholder_pdf_and_xai_are_blocked(self):
@@ -623,7 +647,7 @@ class RegressionTests(unittest.TestCase):
         with self.client.get("/download/7") as response:
             self.assertEqual(response.status_code, 200)
             initial = response.data
-        self.assertEqual(upload.call_args.args[2], "pdfs/report_7_v5_r3.pdf")
+        self.assertEqual(upload.call_args.args[2], "pdfs/report_7_v6_r3.pdf")
         overlay = web.REPORT_DIR / "lime_7.png"
         for colour in ("teal", "red"):
             Image.new("RGB", (224, 224), colour).save(overlay)
@@ -667,6 +691,7 @@ class RegressionTests(unittest.TestCase):
 
     def test_saved_upload_survives_optional_llm_and_pdf_failures(self):
         self.login()
+        self.patch(web, "quality_issue", return_value=None)
         self.patch(web, "get_patient", return_value=self.patient)
         self.patch(web, "get_reports_for_patient", return_value=[self.report])
         self.patch(web, "get_report", return_value=self.report)

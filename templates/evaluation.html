@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <p class="page-kicker">Administrator research</p>
-    <h1>Clinical Model Evaluation</h1>
+    <h1>Model evaluation</h1>
     <p class="page-sub">Research metrics only — not regulatory approval or clinical effectiveness claims.</p>
   </div>
 </div>
@@ -12,10 +12,12 @@
 {% if not evaluation %}
 <div class="card">
   <h3>No validated evaluation results available for this dataset.</h3>
-  <p class="muted">Run <code>python model_evaluation.py --predictions path/to/preds.npz</code> or import legacy metrics with <code>--import-legacy</code>.</p>
+  <p class="muted">Run <code>python model_evaluation.py --predictions path/to/preds.npz</code> with a matching checkpoint digest.</p>
 </div>
 {% else %}
 
+<p class="note">Only runs matching the loaded or configured model are shown. {{ evaluation.external_validation.message }}
+{% if evaluation.quality is defined %}The intake check flagged {{ evaluation.quality.flagged }} of {{ evaluation.dataset.n }} scans. The scores below include all scans, even those flagged.{% endif %}</p>
 <div class="grid grid-2">
   <div class="card">
     <h3>1. Model Performance Overview</h3>
@@ -24,6 +26,7 @@
       <dt>Samples</dt><dd>{{ evaluation.dataset.n }}</dd>
       <dt>Run</dt><dd>{{ evaluation.run_id or 'latest' }}</dd>
       <dt>Checkpoint</dt><dd>{{ evaluation.model.checkpoint or 'unspecified' }}</dd>
+      <dt>Source SHA-256</dt><dd style="overflow-wrap:anywhere">{{ evaluation.model.sha256 }}</dd>
       <dt>Accuracy</dt><dd>{% if evaluation.five_class.accuracy is not none %}{{ '%.3f'|format(evaluation.five_class.accuracy) }}{% else %}—{% endif %}</dd>
       <dt>Balanced accuracy</dt><dd>{% if evaluation.five_class.balanced_accuracy is not none %}{{ '%.3f'|format(evaluation.five_class.balanced_accuracy) }}{% else %}—{% endif %}</dd>
       <dt>Macro F1</dt><dd>{% if evaluation.five_class.macro_f1 is not none %}{{ '%.3f'|format(evaluation.five_class.macro_f1) }}{% else %}—{% endif %}</dd>
@@ -44,6 +47,9 @@
 
 <div class="card" style="margin-top:1.1rem">
   <h3>2. Five-Class DR Classification</h3>
+  {% if evaluation.five_class.confusion_matrix and evaluation.five_class.per_class %}
+  <p class="note"><strong>Exact grade matches</strong> &middot; Severe {{ evaluation.five_class.confusion_matrix[3][3] }}/{{ evaluation.five_class.per_class['Severe'].support }} &middot; Proliferative {{ evaluation.five_class.confusion_matrix[4][4] }}/{{ evaluation.five_class.per_class['Proliferative DR'].support }}. The combined severe-or-worse threshold below answers a different question.</p>
+  {% endif %}
   {% if evaluation.five_class.per_class %}
   <div style="overflow-x:auto">
     <table class="data-table" style="width:100%;border-collapse:collapse;font-size:.88rem">

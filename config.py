@@ -107,7 +107,7 @@ MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16MB max upload
 # LLM Configuration
 # =============================================================================
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-LLM_MODEL = "gemini-1.5-flash"
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
 
 # =============================================================================
 # Supabase Configuration

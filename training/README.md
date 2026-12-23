@@ -109,7 +109,11 @@ not used for automatic filtering because distinct retinas can look similar.
 No patient IDs are available, so patient-level isolation and elimination of all
 near-duplicates are not established.
 
-## Recommended full training: a GPU notebook
+## High-resolution EyePACS experiment
+
+[MultiDataset_GPU.ipynb](MultiDataset_GPU.ipynb) now uses the full original EyePACS training release and the production seed weights. The 384 px candidate streams images with a patient-grouped validation fold. It trains the upper blocks with inverse-square-root frequency weighting and focal loss. Validation macro recall selects the checkpoint. Inspect all five recalls and the confusion matrix. The original baseline training membership is unknown, so these are development metrics only. The 224 px derivative is unsuitable. No full training result is claimed.
+
+## Earlier 224 px APTOS experiment
 
 Open [Train_NammaRetina_GPU.ipynb](Train_NammaRetina_GPU.ipynb) in Google Colab,
 select a T4 GPU runtime, and run the cells in order. The notebook clones this

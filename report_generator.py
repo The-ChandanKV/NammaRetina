@@ -205,7 +205,7 @@ def generate_pdf(
         ("Model confidence", f"{report['confidence_pct']:.1f}%" if report["model_used"] else "Unavailable"),
         ("Recorded change", context["progression_status"]),
     ])
-    elements.append(text("Model confidence is separate from the model's measured accuracy.", True))
+    elements.append(text("Research only. The model can miss advanced disease. Review the scan independently. Model confidence is separate from measured accuracy.", True))
     heading("interpretation")
     for item in context["interpretation"]:
         elements.append(text(item["label"] + ": " + item["text"]))

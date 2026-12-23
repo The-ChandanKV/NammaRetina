@@ -209,7 +209,7 @@ class FlaskIntegrationSmokeTests(unittest.TestCase):
     def test_evaluation_admin_ok_without_fabricated_metrics(self):
         with self.client.session_transaction() as session:
             session.update(user_id="admin", role="admin", csrf_token="x", username="Admin")
-        with patch("app.ensure_seed_evaluation", return_value=None), patch("app.latest_evaluation", return_value=None), patch("app.list_evaluation_runs", return_value=[]):
+        with patch("app.list_evaluation_runs", return_value=[]):
             response = self.client.get("/evaluation")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"No validated evaluation results available", response.data)

@@ -16,6 +16,7 @@ import tempfile
 from threading import BoundedSemaphore
 import uuid
 import clinical
+from scan_quality import quality_issue
 from scan_exchange import save_scan, secondary_capture
 import json
 from datetime import datetime
@@ -65,7 +66,7 @@ from database import (
     DatabaseUnavailable,
     storage_object_exists,
 )
-from evaluation_reports import ensure_seed_evaluation, latest_evaluation, list_evaluation_runs, load_run
+from evaluation_reports import list_evaluation_runs, load_run
 from gradcam import generate_gradcam, attention_path_for_heatmap
 from lime_explainer import explain_with_loaded_model, load_lime_artifact, save_lime_artifact
 from llm_agent import explain_report
@@ -664,6 +665,12 @@ def upload():
             flash("Upload one valid image up to 20 megapixels and 10,000 pixels per side.", "danger")
             return redirect(url_for("index"))
 
+        issue = quality_issue(upload_path)
+        if issue:
+            upload_path.unlink(missing_ok=True)
+            flash(issue + " No grade or visit was recorded.", "warning")
+            return redirect(url_for("index"))
+
         # --- 4. Model prediction -------------------------------------------
         prediction = predict_severity(str(upload_path))
         if not prediction["model_used"]:
@@ -979,14 +986,17 @@ def generate_lime(report_id: int):
 @admin_required
 def evaluation_dashboard():
     """Administrator-only research evaluation dashboard (no patient PHI)."""
-    evaluation = ensure_seed_evaluation()
-    runs = [
-        {"id": path.name, "metrics": load_run(path)}
-        for path in list_evaluation_runs()[:12]
-    ]
+    fingerprint = model_fingerprint() or config.MODEL_SHA256
+    runs = []
+    for path in list_evaluation_runs():
+        metrics = load_run(path)
+        if metrics and fingerprint and metrics["model"].get("sha256") == fingerprint:
+            runs.append({"id": path.name, "metrics": dict(metrics, run_id=path.name)})
+        if len(runs) == 12:
+            break
     return render_template(
         "evaluation.html",
-        evaluation=evaluation or latest_evaluation(),
+        evaluation=runs[0]["metrics"] if runs else None,
         runs=runs,
     )
 

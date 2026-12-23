@@ -81,6 +81,7 @@
     <div class="exam-finding">
       <section id="report-screening" data-report-section="screening">
         <h2 class="exam-kicker">Retinal screening result</h2>
+        <p class="exam-warning">Research only. This model can miss advanced disease. Review the original scan independently.</p>
         {% if model_used %}
         <p class="exam-grade">{{ severity_label }}{% if severity in (1, 2, 3) %} DR{% endif %}</p>
         <p class="exam-subtitle">Grade {{ severity }} of 4 · Diabetic retinopathy</p>

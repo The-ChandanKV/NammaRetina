@@ -1,8 +1,10 @@
 # NammaRetina
 
-**AI-Based Multi-Agent Diabetic Retinopathy Diagnostic and Progression Analysis System**
+**Modular pipeline for diabetic retinopathy screening research**
 
-NammaRetina is an end-to-end system for automated diabetic retinopathy (DR) detection, severity grading, explainable AI visualisation, progression tracking, disease spread simulation, treatment recommendation, LLM-powered report interpretation, and PDF report generation — all accessible through a Flask web application with a doctor dashboard.
+NammaRetina connects a five-grade classifier, Grad-CAM, optional LIME, descriptive visit history, an illustrative attention overlay and PDF reporting. The default explanation is rule-based. No autonomous agents or future damage predictions are involved.
+
+**Research demo only.** On 103 IDRiD test images the pinned model assigned the correct grade to 48 (46.60%). Exact recall was 0/19 for severe and 4/13 for proliferative DR. A low grade cannot exclude advanced disease. See [the benchmark](evaluation_runs/idrid_litert_9e7afafd/metrics.json) and [project report](MAJORR_MAY.pdf).
 
 ---
 
@@ -58,7 +60,7 @@ Production and the local verified archive use the following SHA-256 digest (17,6
 
 `9e7afafdf822c4ced844a503c9ffe4dd6c1a5278064976b9c5a1808ef7296fb0`
 
-This pin identifies the deployed classifier. Its training metrics are unverified. The two research digests in
+This pin identifies the classifier evaluated on IDRiD. Its original training manifest is unavailable. The two research digests in
 `training/results` identify separate artifacts. Never attribute their scores to the deployed model.
 
 For Python 3.11 development, put the matching archive at `models/efficientnetb0_dr.keras`.
@@ -231,7 +233,7 @@ NammaRetina/
 | 4 | Model Training | `Colab Notebooks/` |
 | 5 | Grad-CAM Integration | `gradcam.py` |
 | 6 | Progression Tracking | `progression.py` |
-| 7 | Disease Spread Simulation | `simulation.py` |
+| 7 | Illustrative attention simulation | `simulation.py` |
 | 8 | Treatment Recommendation | `treatment.py` |
 | 9 | LLM Integration | `llm_agent.py` |
 | 10 | Flask Web Application | `app.py` |
@@ -284,7 +286,7 @@ later reports on the same day, and ignore records without a valid prediction. Pa
 and directory status use the same report-derived history instead of a potentially stale
 Progression row. Stored AI prose is supplementary; the main interpretation uses recorded fields.
 
-PDF format v5 stores `report_<id>_v5.pdf` locally and under `reports/pdfs/` in Storage.
+PDF format v6 stores `report_<id>_v6.pdf` locally and under `reports/pdfs/` in Storage.
 The filename includes the patient revision when available and the digest of any saved LIME
 overlay. Generating LIME therefore refreshes the next unsigned download. PDF export never
 runs LIME. Existing signed versions retain their original bytes.
@@ -320,6 +322,19 @@ artifacts against the source digest. Local Python execution can still use the or
 Keras model. The extracted Grad-CAM head supports the current EfficientNetB0 model;
 incompatible head architectures fail the build until their explanation path is validated.
 
+
+## Reproducing the deployed model benchmark
+
+Use the Linux model-export environment with Python 3.11, requirements-model.txt, ai-edge-litert==2.1.0, Pillow==11.3.0 and scikit-learn==1.7.2. Place the verified archive in models/. Download B. Disease Grading.zip from [Porwal et al., IDRiD (2018), CC BY 4.0](https://doi.org/10.5281/zenodo.17219542).
+
+```sh
+python export_lite.py /tmp/dr.tflite
+MODEL_LITE_PATH=/tmp/dr.tflite python -m training.evaluate_idrid "/path/B. Disease Grading.zip" evaluation_runs/reproduction
+```
+
+The [per-image scores](evaluation_runs/idrid_litert_9e7afafd/predictions.csv) cover all 103 public testing images, including the two intake flags. Five images previously appeared in website checks. The split is external to the documented APTOS experiments. Training overlap for this deployed file cannot be ruled out. Only matching source digests appear on the admin dashboard. Per-image bootstrap intervals do not account for paired eyes.
+
+The upload heuristic checks size, field border and shape, colour, exposure, contrast, focus and dark line structure before inference. It can accept non-retinal photos or reject usable fundus images. It cannot certify identity or clinical gradability. See [384 px EyePACS experiment](training/MultiDataset_GPU.ipynb) for the separate training plan.
 
 ## Progression analysis, LIME, and evaluation
 
@@ -365,7 +380,7 @@ Technical implementation, Grad-CAM/LIME visualizations, illustrative spatial ove
 
 ## Latest training experiment
 
-A corrected, CPU-trained candidate achieved **82.77% accuracy on 354 held-out images**,
+A separate, undeployed CPU candidate (839b2f9c...) achieved **82.77% accuracy on 354 held-out images**,
 macro-F1 **0.618**, and quadratic-weighted kappa **0.840**. Predictions are unchanged
 by serialization, and prediction/Grad-CAM checks passed. Severe and proliferative
 class recalls remain low; this is a research baseline for GPU fine-tuning and external

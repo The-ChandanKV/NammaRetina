@@ -1,0 +1,300 @@
+{
+  "status": "complete",
+  "generated_at": "2026-12-23T07:42:36.170590+00:00",
+  "dataset": {
+    "name": "IDRiD",
+    "split": "Disease Grading / Testing Set",
+    "n": 103,
+    "class_names": [
+      "No DR",
+      "Mild",
+      "Moderate",
+      "Severe",
+      "Proliferative DR"
+    ],
+    "patient_level_bootstrap": false,
+    "source": "Porwal et al., IDRiD (2018), CC BY 4.0",
+    "url": "https://doi.org/10.5281/zenodo.17219542",
+    "archive_sha256": "8a9f4752b35d74cc35ff48b21ad44f295a6f800110ec218fc2d1c264803e4d8c"
+  },
+  "model": {
+    "checkpoint": "EfficientNetB0 / LiteRT / 224 px",
+    "sha256": "9e7afafdf822c4ced844a503c9ffe4dd6c1a5278064976b9c5a1808ef7296fb0",
+    "lite_sha256": "02b5ee8cd3e6b7f035719d07e97d1aad50cb13fa1644674ed29ef43d999dd15e"
+  },
+  "five_class": {
+    "n": 103,
+    "accuracy": 0.46601941747572817,
+    "balanced_accuracy": 0.39705316742081453,
+    "macro_precision": 0.3388811188811188,
+    "macro_recall": 0.39705316742081453,
+    "macro_f1": 0.3490804597701149,
+    "weighted_f1": 0.42753598928690995,
+    "quadratic_weighted_kappa": 0.566973856391124,
+    "per_class": {
+      "No DR": {
+        "precision": 0.7307692307692307,
+        "recall": 0.5588235294117647,
+        "f1": 0.6333333333333333,
+        "support": 34
+      },
+      "Mild": {
+        "precision": 0.18181818181818182,
+        "recall": 0.4,
+        "f1": 0.25,
+        "support": 5
+      },
+      "Moderate": {
+        "precision": 0.41818181818181815,
+        "recall": 0.71875,
+        "f1": 0.5287356321839081,
+        "support": 32
+      },
+      "Severe": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 19
+      },
+      "Proliferative DR": {
+        "precision": 0.36363636363636365,
+        "recall": 0.3076923076923077,
+        "f1": 0.3333333333333333,
+        "support": 13
+      }
+    },
+    "confusion_matrix": [
+      [
+        19,
+        4,
+        10,
+        0,
+        1
+      ],
+      [
+        2,
+        2,
+        1,
+        0,
+        0
+      ],
+      [
+        5,
+        3,
+        23,
+        0,
+        1
+      ],
+      [
+        0,
+        2,
+        12,
+        0,
+        5
+      ],
+      [
+        0,
+        0,
+        9,
+        0,
+        4
+      ]
+    ],
+    "classification_report": {
+      "No DR": {
+        "precision": 0.7307692307692307,
+        "recall": 0.5588235294117647,
+        "f1-score": 0.6333333333333333,
+        "support": 34.0
+      },
+      "Mild": {
+        "precision": 0.18181818181818182,
+        "recall": 0.4,
+        "f1-score": 0.25,
+        "support": 5.0
+      },
+      "Moderate": {
+        "precision": 0.41818181818181815,
+        "recall": 0.71875,
+        "f1-score": 0.5287356321839081,
+        "support": 32.0
+      },
+      "Severe": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 19.0
+      },
+      "Proliferative DR": {
+        "precision": 0.36363636363636365,
+        "recall": 0.3076923076923077,
+        "f1-score": 0.3333333333333333,
+        "support": 13.0
+      },
+      "accuracy": 0.46601941747572817,
+      "macro avg": {
+        "precision": 0.3388811188811188,
+        "recall": 0.39705316742081453,
+        "f1-score": 0.3490804597701149,
+        "support": 103.0
+      },
+      "weighted avg": {
+        "precision": 0.4258673365469482,
+        "recall": 0.46601941747572817,
+        "f1-score": 0.42753598928690995,
+        "support": 103.0
+      }
+    }
+  },
+  "accuracy_ci95": [
+    0.36893203883495146,
+    0.5631067961165048
+  ],
+  "referable_dr": {
+    "tp": 53,
+    "tn": 29,
+    "fp": 10,
+    "fn": 11,
+    "sensitivity": 0.828125,
+    "specificity": 0.7435897435897436,
+    "precision": 0.8412698412698413,
+    "npv": 0.725,
+    "f1": 0.8346456692913385,
+    "n_positive": 64,
+    "n_negative": 39,
+    "definition": "Referable DR = grade 2\u20134 (moderate or worse)",
+    "score_threshold": 0.5,
+    "roc_auc": 0.8818108974358974,
+    "pr_auc": 0.9378196991489987,
+    "sensitivity_ci95": [
+      0.7285714285714285,
+      0.9180327868852459
+    ],
+    "specificity_ci95": [
+      0.6071428571428571,
+      0.8781213704994189
+    ]
+  },
+  "severe_dr": {
+    "tp": 11,
+    "tn": 65,
+    "fp": 6,
+    "fn": 21,
+    "sensitivity": 0.34375,
+    "specificity": 0.9154929577464789,
+    "precision": 0.6470588235294118,
+    "npv": 0.7558139534883721,
+    "f1": 0.4489795918367347,
+    "n_positive": 32,
+    "n_negative": 71,
+    "definition": "Severe-or-worse DR = grade 3\u20134",
+    "score_threshold": 0.5,
+    "roc_auc": 0.8772007042253522,
+    "pr_auc": 0.7392233852486247,
+    "sensitivity_ci95": [
+      0.18181818181818182,
+      0.5142857142857142
+    ],
+    "specificity_ci95": [
+      0.8484752589182969,
+      0.9726027397260274
+    ]
+  },
+  "calibration": {
+    "brier_score_multiclass": 0.6919310700101092,
+    "brier_score_top_class": 0.2628478130198125,
+    "expected_calibration_error": 0.18139343383242784,
+    "reliability_diagram": [
+      {
+        "bin_low": 0.0,
+        "bin_high": 0.1,
+        "count": 0,
+        "accuracy": null,
+        "confidence": null
+      },
+      {
+        "bin_low": 0.1,
+        "bin_high": 0.2,
+        "count": 0,
+        "accuracy": null,
+        "confidence": null
+      },
+      {
+        "bin_low": 0.2,
+        "bin_high": 0.30000000000000004,
+        "count": 1,
+        "accuracy": 0.0,
+        "confidence": 0.28290092945098877
+      },
+      {
+        "bin_low": 0.30000000000000004,
+        "bin_high": 0.4,
+        "count": 4,
+        "accuracy": 0.25,
+        "confidence": 0.3796567916870117
+      },
+      {
+        "bin_low": 0.4,
+        "bin_high": 0.5,
+        "count": 21,
+        "accuracy": 0.3333333333333333,
+        "confidence": 0.4499171645868392
+      },
+      {
+        "bin_low": 0.5,
+        "bin_high": 0.6000000000000001,
+        "count": 20,
+        "accuracy": 0.4,
+        "confidence": 0.5459619760513306
+      },
+      {
+        "bin_low": 0.6000000000000001,
+        "bin_high": 0.7000000000000001,
+        "count": 12,
+        "accuracy": 0.3333333333333333,
+        "confidence": 0.634103129307429
+      },
+      {
+        "bin_low": 0.7000000000000001,
+        "bin_high": 0.8,
+        "count": 20,
+        "accuracy": 0.55,
+        "confidence": 0.7453058063983917
+      },
+      {
+        "bin_low": 0.8,
+        "bin_high": 0.9,
+        "count": 15,
+        "accuracy": 0.7333333333333333,
+        "confidence": 0.8525323232014974
+      },
+      {
+        "bin_low": 0.9,
+        "bin_high": 1.0,
+        "count": 10,
+        "accuracy": 0.6,
+        "confidence": 0.9211157083511352
+      }
+    ],
+    "confidence_mean": 0.647412851308156,
+    "confidence_std": 0.17319608770724274,
+    "note": "Temperature scaling is not fitted on this evaluation split."
+  },
+  "limitations": [
+    "Image-level bootstrap only. No patient identifiers were available.",
+    "Results describe the classifier before intake filtering.",
+    "All 103 images were scored offline, including quality flags. Five were previously used for website checks. The original training manifest is unavailable. This is not independent clinical validation."
+  ],
+  "external_validation": {
+    "status": "benchmark",
+    "message": "IDRiD test benchmark. Training overlap is unverified.",
+    "note": "All 103 images were scored offline, including quality flags. Five were previously used for website checks. The original training manifest is unavailable. This is not independent clinical validation."
+  },
+  "quality": {
+    "flagged": 2,
+    "flagged_by_grade": {
+      "4": 1,
+      "0": 1
+    }
+  }
+}

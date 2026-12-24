@@ -117,7 +117,8 @@ def check_request():
 
 def team():
     return database._fetch_all(database._get_sb().table("user_roles")
-        .select("user_id,username,role,active").eq("org_id", session["org_id"]).order("user_id"))
+        .select("user_id,username,email,role,active,approval_status")
+        .eq("org_id", session["org_id"]).order("user_id"))
 
 
 def manage_access():
@@ -137,15 +138,28 @@ def manage_access():
         return
     if target not in members or target == session["user_id"]:
         abort(403)
-    changes = {"activate": {"active": True}, "deactivate": {"active": False},
-               "doctor": {"role": "doctor"}, "admin": {"role": "admin"}}
-    if action in {"doctor", "admin"} and not members[target]["active"]:
-        abort(403)
+    member = members[target]
+    status = member.get("approval_status", "approved")
+    changes = {
+        "approve": {"active": True, "approval_status": "approved"},
+        "reject": {"active": False, "approval_status": "rejected"},
+        "activate": {"active": True},
+        "deactivate": {"active": False},
+        "doctor": {"role": "doctor"}, "admin": {"role": "admin"},
+    }
     if action not in changes:
         abort(400)
-    audit(action, subject_id=target)
-    query = sb.table("user_roles").update(changes[action]).eq("org_id", org).eq("user_id", target)
-    if action in {"doctor", "admin"}:
-        query = query.eq("active", True)
+    if action in {"doctor", "admin", "deactivate"} and not member["active"]:
+        abort(403)
+    if action == "approve" and (member["active"] or status not in {"pending", "rejected"}):
+        abort(409)
+    if action == "reject" and (member["active"] or status != "pending"):
+        abort(409)
+    if action == "activate" and (member["active"] or status != "approved"):
+        abort(409)
+    query = (sb.table("user_roles").update(changes[action])
+             .eq("org_id", org).eq("user_id", target)
+             .eq("active", member["active"]).eq("approval_status", status))
     if not query.execute().data:
         abort(409)
+    audit(action, subject_id=target)

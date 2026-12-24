@@ -123,8 +123,13 @@ The old application is incompatible with these changes. Coordinate the schema an
 For a new installation, provision the first verified Supabase Auth account and its administrator row in user_roles (user_id, username, role, org_id) through a trusted database administrator.
 Set NAMMA_ORG_ID for offline administrative imports.
 
-Use **Add account** for approved doctors. Password and Google login require an active role for the same Supabase Auth UUID.
-In **Team access**, verify the UUID against Supabase Auth before approving an account. Assign a patient by ID.
+Apply the Google access approval migration before deploying the updated sign-in and Team access pages.
+New verified Google sign-ins create an inactive pending doctor membership in the intake organization
+(`NAMMA_SIGNUP_ORG_ID`, default 1). They cannot access clinical records until approved.
+Administrators land on **Team access** after ordinary sign-in and can approve or reject each email request.
+Approval is stored in Supabase and applies to the same Auth UUID on subsequent sign-ins; rejected or inactive
+accounts stay blocked until an administrator explicitly restores access. Doctors land on the clinical dashboard.
+Use **Add account** to create an already-approved password account. Assign a patient by ID.
 Doctors see their own new patients and current assignments. Administrators see all patients in their organization.
 Logout revokes all sessions for the user. Role changes and deactivation invalidate existing sessions on the next request.
 Directory counts and filters apply to the displayed page. Production rate limits share PostgreSQL counters across workers. Development uses local windows.

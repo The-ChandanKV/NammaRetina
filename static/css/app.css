@@ -308,6 +308,18 @@ tbody tr:hover { background: #F8FBFC; }
   width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 2px solid var(--border);
 }
 .table-wrap { overflow-x: auto; }
+.access-section-header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; }
+.access-section-header h2 { margin: 0; }
+.access-state { display: inline-flex; align-items: center; padding: .3rem .65rem; border-radius: 999px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
+.access-pending { color: #854d0e; background: #fff4d3; }
+.access-approved { color: #166534; background: #e5f5eb; }
+.access-rejected { color: #991b1b; background: #feeaea; }
+.access-inactive { color: #475569; background: #eef2f6; }
+.access-email { overflow-wrap: anywhere; }
+.access-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.btn-reject { border-color: #efc4c4; color: #a12626; }
+.btn-reject:hover { background: #fff0f0; }
+.access-empty { background: #f8fbfc; border: 1px dashed var(--border); border-radius: 12px; margin: .8rem 0 0; padding: 1.6rem 1rem; }
 .avatar {
   width: 36px; height: 36px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
   display: inline-grid; place-items: center; font-weight: 800; margin-right: .65rem; font-size: .8rem;

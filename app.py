@@ -325,13 +325,13 @@ def login_required(view):
 
 
 def admin_required(view):
-    """Restrict research/evaluation pages to administrator accounts."""
+    """Restrict administrative pages to administrator accounts."""
     @wraps(view)
     def wrapped(*args, **kwargs):
         if not session.get("user_id"):
             return redirect(url_for("signin", next=request.path))
         if session.get("role") != "admin":
-            flash("Research evaluation is restricted to administrator accounts.", "warning")
+            flash("This page is restricted to administrator accounts.", "warning")
             return redirect(url_for("dashboard"))
         return view(*args, **kwargs)
     return wrapped
@@ -399,6 +399,13 @@ def _safe_next_url(default_endpoint: str = "dashboard") -> str:
     return _validated_next(next_url, url_for(default_endpoint))
 
 
+def _signed_in_destination(member, next_url=None):
+    destination = _validated_next(next_url, url_for("dashboard"))
+    if member["role"] == "admin" and destination == url_for("dashboard"):
+        return url_for("manage_team")
+    return destination
+
+
 def _auth_signin_view():
     """Shared email/password sign-in handler for /signin and /login."""
     if session.get("user_id") and request.method == "GET":
@@ -415,7 +422,7 @@ def _auth_signin_view():
 
         access.start_session(user)
         flash(f"Welcome back, {user['username']}!", "success")
-        return redirect(_safe_next_url("dashboard"))
+        return redirect(_signed_in_destination(user, _safe_next_url()))
 
     return render_template("login.html", next_url=_safe_next_url())
 
@@ -502,14 +509,26 @@ def auth_callback():
 
     user_record = approved_sso_user(user)
     if not user_record:
-        access.audit("sso_denied", subject_id=str(user.id))
-        flash("An administrator must approve your account before sign-in.", "warning")
-        return redirect(url_for("signin"))
+        status = database.request_google_access(user)
+        # Approval may have happened during the callback. Recheck the same UUID.
+        if status == "approved":
+            user_record = approved_sso_user(user)
+        if not user_record:
+            access.audit("sso_denied", subject_id=str(user.id))
+            messages = {
+                "pending": "Your access request is awaiting administrator approval. Sign in again after it is approved.",
+                "rejected": "Your access request was rejected. Contact your administrator.",
+                "inactive": "Your account is inactive. Contact your administrator to restore access.",
+            }
+            next_url = _validated_next(session.get("next_url"), url_for("dashboard"))
+            session.clear()
+            flash(messages.get(status, "An administrator must approve your account before sign-in."), "warning")
+            return redirect(url_for("signin", next=next_url) if next_url != url_for("dashboard") else url_for("signin"))
     next_url = session.get("next_url")
     access.start_session(user_record)
 
     flash(f"Welcome, {user_record['username']}! Signed in with Google.", "success")
-    return redirect(_validated_next(next_url, url_for("dashboard")))
+    return redirect(_signed_in_destination(user_record, next_url))
 
 
 @app.route("/privacy")

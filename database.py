@@ -360,6 +360,7 @@ def create_user(username: str, password: str, email: str, role: str = "doctor", 
             "user_id": user_id,
             **organization_fields(),
             "username": username.strip(),
+            "email": email.strip().lower(),
             "role": role,
         }
     ).execute()
@@ -457,6 +458,41 @@ def approved_sso_user(user):
     if not user.email or not getattr(user, "email_confirmed_at", None):
         return None
     return active_member(str(user.id))
+
+
+def request_google_access(user):
+    """Register a verified Google identity as pending, without changing existing access."""
+    if not user.email or not getattr(user, "email_confirmed_at", None):
+        return None
+    user_id = str(user.id)
+    sb = _get_sb()
+
+    def existing():
+        return (sb.table("user_roles").select("active,approval_status")
+                .eq("user_id", user_id).limit(2).execute().data or [])
+
+    rows = existing()
+    if not rows:
+        email = user.email.strip().lower()
+        # Public sign-ins belong to the installation's configured intake organization.
+        # Never derive role or organization from user metadata or URL parameters.
+        org_id = int(os.getenv("NAMMA_SIGNUP_ORG_ID") or "1")
+        try:
+            sb.table("user_roles").insert({
+                "user_id": user_id, "org_id": org_id,
+                "username": email, "email": email, "role": "doctor",
+                "active": False, "approval_status": "pending",
+            }).execute()
+        except Exception as exc:
+            if not _is_duplicate_key(exc):
+                raise
+            # A simultaneous OAuth callback may have created the request already.
+        rows = existing()
+    if len(rows) != 1:
+        return None
+    return "approved" if rows[0]["active"] else (
+        "inactive" if rows[0]["approval_status"] == "approved" else rows[0]["approval_status"]
+    )
 
 
 # ── Supabase Storage helpers ──────────────────────────────────────────────────

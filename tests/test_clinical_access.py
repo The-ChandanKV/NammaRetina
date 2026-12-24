@@ -106,9 +106,91 @@ class ClinicalAccessTests(unittest.TestCase):
             cookie["oauth_code_verifier"] = "v"
         self.lookup.return_value = None
         identity = SimpleNamespace(id="unknown", email="new@example.org", email_confirmed_at="today")
-        with patch.object(web, "exchange_oauth_code", return_value=identity):
+        with patch.object(web, "exchange_oauth_code", return_value=identity), patch.object(
+                database, "request_google_access", return_value="pending") as request_access:
             self.assertEqual(self.client.get("/auth/callback?code=test").location, "/signin")
+            request_access.assert_called_once_with(identity)
+        self.assertIn(b"awaiting administrator approval", self.client.get("/signin").data)
         self.sb.table.assert_called_once_with("audit_events")
+        with self.client.session_transaction() as cookie:
+            self.assertNotIn("user_id", cookie)
+
+    def test_new_google_request_is_persisted_once_and_denied_until_approved(self):
+        identity = SimpleNamespace(id="new", email="New@example.org", email_confirmed_at="today")
+        table = self.sb.table.return_value
+        response = table.select.return_value.eq.return_value.limit.return_value.execute
+        response.side_effect = [SimpleNamespace(data=[]),
+                                SimpleNamespace(data=[{"active": False, "approval_status": "pending"}]),
+                                SimpleNamespace(data=[{"active": False, "approval_status": "pending"}]),
+                                SimpleNamespace(data=[{"active": False, "approval_status": "rejected"}])]
+        with patch.dict(os.environ, NAMMA_SIGNUP_ORG_ID="2"):
+            self.assertEqual(database.request_google_access(identity), "pending")
+            self.assertEqual(database.request_google_access(identity), "pending")
+            self.assertEqual(database.request_google_access(identity), "rejected")
+        table.insert.assert_called_once_with({
+            "user_id": "new", "email": "new@example.org", "username": "new@example.org",
+            "org_id": 2, "role": "doctor", "active": False, "approval_status": "pending"})
+
+    def test_unverified_google_identity_cannot_create_request(self):
+        identity = SimpleNamespace(id="new", email="new@example.org", email_confirmed_at=None)
+        self.assertIsNone(database.request_google_access(identity))
+        self.sb.table.assert_not_called()
+
+    def test_admin_can_approve_and_reject_pending_request(self):
+        self.member.update(role="admin")
+        with self.client.session_transaction() as cookie:
+            cookie.update(self.member)
+        member = dict(user_id="new", role="doctor", username="New", email="new@example.org",
+                      active=False, approval_status="pending")
+        table = self.sb.table.return_value
+        query = table.update.return_value
+        query.eq.return_value = query
+        query.execute.return_value.data = [member]
+        with patch.object(access, "team", return_value=[member]):
+            page = self.client.get("/admin/access").data
+            self.assertIn(b"new@example.org", page)
+            self.assertIn(b'value="approve"', page)
+            self.assertIn(b'value="reject"', page)
+            for action, changes in (
+                ("approve", {"active": True, "approval_status": "approved"}),
+                ("reject", {"active": False, "approval_status": "rejected"}),
+            ):
+                self.assertEqual(self.client.post("/admin/access", data={
+                    "csrf_token": "token", "member": "new", "action": action
+                }).status_code, 302)
+                table.update.assert_called_with(changes)
+            query.eq.assert_any_call("org_id", 2)
+            query.eq.assert_any_call("user_id", "new")
+            query.eq.assert_any_call("approval_status", "pending")
+            response = self.client.post("/admin/access", data={
+                "csrf_token": "token", "member": "new", "action": "activate"})
+            self.assertEqual(response.status_code, 409)
+
+    def test_approved_google_users_and_admins_land_on_respective_pages(self):
+        identity = SimpleNamespace(id="doctor", email="doctor@example.org", email_confirmed_at="today")
+        for role, destination in (("doctor", "/dashboard"), ("admin", "/admin/access")):
+            for _ in range(2):
+                with self.client.session_transaction() as cookie:
+                    cookie.clear()
+                    cookie["oauth_code_verifier"] = "v"
+                self.lookup.return_value = dict(self.member, role=role)
+                with patch.object(web, "exchange_oauth_code", return_value=identity), patch.object(
+                        database, "request_google_access") as request_access:
+                    self.assertEqual(self.client.get("/auth/callback?code=test").location, destination)
+                    request_access.assert_not_called()
+                with self.client.session_transaction() as cookie:
+                    self.assertEqual(cookie["role"], role)
+
+    def test_rejected_google_user_stays_blocked(self):
+        with self.client.session_transaction() as cookie:
+            cookie.clear()
+            cookie["oauth_code_verifier"] = "v"
+        self.lookup.return_value = None
+        identity = SimpleNamespace(id="new", email="new@example.org", email_confirmed_at="today")
+        with patch.object(web, "exchange_oauth_code", return_value=identity), patch.object(
+                database, "request_google_access", return_value="rejected"):
+            self.assertEqual(self.client.get("/auth/callback?code=test").location, "/signin")
+        self.assertIn(b"access request was rejected", self.client.get("/signin").data)
         with self.client.session_transaction() as cookie:
             self.assertNotIn("user_id", cookie)
 

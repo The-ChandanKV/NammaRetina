@@ -2,27 +2,73 @@
 {% block title %}Team access{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>Team access</h1>
+  <div>
+    <h1>Team access</h1>
+    <p class="page-sub">Review Google sign-in requests and manage access to your organization.</p>
+  </div>
   <a class="btn btn-primary" href="{{ url_for('register') }}">Add account</a>
 </div>
+{% set pending = members|selectattr('approval_status', 'defined')|selectattr('approval_status', 'equalto', 'pending')|list %}
+<section class="card" id="access-requests">
+  <div class="access-section-header">
+    <h2>Pending access requests</h2>
+    <span class="access-state access-pending">{{ pending|length }} pending</span>
+  </div>
+  <p class="muted">Approve only people authorized to access clinical records. Approved users can sign in without requesting permission again.</p>
+  {% if pending %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Google email</th><th>Requested role</th><th>Decision</th></tr></thead>
+      <tbody>
+      {% for member in pending %}
+        <tr>
+          <td class="access-email"><strong>{{ member.email or member.username }}</strong></td>
+          <td>Doctor</td>
+          <td>
+            <form method="post" class="access-actions">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="member" value="{{ member.user_id }}">
+              <button class="btn btn-primary btn-sm" name="action" value="approve">Approve</button>
+              <button class="btn btn-sm btn-reject" name="action" value="reject" data-reject>Reject</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty access-empty">You're all caught up. New Google sign-in requests will appear here.</p>
+  {% endif %}
+</section>
 <section class="card">
-  <h2>Care team</h2>
+  <h2>Account directory</h2>
   <p>Doctors can open assigned patients. Administrators can open every patient in this organization.</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>Account</th><th>Role</th><th>Status</th><th>Access controls</th></tr></thead>
       <tbody>
       {% for member in members %}
+      {% set state = member.approval_status|default('approved') %}
+      {% if state != 'pending' %}
         <tr>
-          <td>{{ member.username }}<br><small>{{ member.user_id }}</small></td>
-          <td>{{ member.role }}</td>
-          <td>{{ 'Active' if member.active else 'Inactive' }}</td>
+          <td class="access-email"><strong>{{ member.email or member.username }}</strong>{% if member.email and member.username != member.email %}<br><small class="muted">{{ member.username }}</small>{% endif %}</td>
+          <td>{{ member.role|title }}</td>
+          <td>
+            {% if member.active %}<span class="access-state access-approved">Approved</span>
+            {% elif state == 'rejected' %}<span class="access-state access-rejected">Rejected</span>
+            {% else %}<span class="access-state access-inactive">Inactive</span>{% endif %}
+          </td>
           <td>
             {% if member.user_id != session.user_id %}
-            <form method="post">
+            <form method="post" class="access-actions">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="member" value="{{ member.user_id }}">
-              <button class="btn btn-sm" name="action" value="{{ 'deactivate' if member.active else 'activate' }}">{{ 'Deactivate' if member.active else 'Approve' }}</button>
+              {% if state == 'rejected' %}
+              <button class="btn btn-sm" name="action" value="approve">Approve</button>
+              {% else %}
+              <button class="btn btn-sm" name="action" value="{{ 'deactivate' if member.active else 'activate' }}">{{ 'Deactivate' if member.active else 'Reactivate' }}</button>
+              {% endif %}
               {% if member.active %}
               <button class="btn btn-sm" name="action" value="{{ 'doctor' if member.role == 'admin' else 'admin' }}" data-role-change>Make {{ 'doctor' if member.role == 'admin' else 'admin' }}</button>
               {% endif %}
@@ -30,6 +76,7 @@
             {% else %}Your account{% endif %}
           </td>
         </tr>
+      {% endif %}
       {% endfor %}
       </tbody>
     </table>
@@ -57,6 +104,11 @@
 document.querySelectorAll('[data-role-change]').forEach(button => {
   button.addEventListener('click', event => {
     if (!confirm('Change this account role?')) event.preventDefault();
+  });
+});
+document.querySelectorAll('[data-reject]').forEach(button => {
+  button.addEventListener('click', event => {
+    if (!confirm('Reject this access request? The account will not be able to sign in.')) event.preventDefault();
   });
 });
 </script>

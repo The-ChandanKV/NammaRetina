@@ -1,7 +1,9 @@
+{% from "partials/brand.html" import brand -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <link rel="icon" type="image/png" href="{{ url_for('landing_assets', filename='favicon.png') }}">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Privacy Policy · NammaRetina</title>
   <meta name="description" content="Privacy Policy for NammaRetina AI-assisted diabetic retinopathy screening.">
@@ -13,12 +15,11 @@
     .privacy-wrap h2 { font-size: 1.05rem; margin: 1.5rem 0 .5rem; color: #0F172A; }
     .privacy-wrap p, .privacy-wrap li { color: #334155; line-height: 1.65; font-size: .95rem; }
     .privacy-wrap ul { padding-left: 1.2rem; }
-    .privacy-wrap a { color: #009F91; }
   </style>
 </head>
 <body class="auth-shell">
   <main class="privacy-wrap">
-    <p><a href="{{ url_for('landing') }}">← NammaRetina</a></p>
+    {{ brand('landing') }}
     <h1>Privacy Policy</h1>
     <p class="meta">Last updated: 3 November 2026 · Contact: thechandankv@gmail.com</p>
 

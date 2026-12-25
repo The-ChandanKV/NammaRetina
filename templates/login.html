@@ -1,11 +1,12 @@
 {% extends "base_auth.html" %}
+{% from "partials/brand.html" import brand %}
 {% block title %}Sign in{% endblock %}
 {% block content %}
 <div class="auth-wrap">
   <div class="card auth-card">
+    {{ brand('landing') }}
     <h1>Welcome back</h1>
     <p class="muted">Sign in to access patient scans and reports.</p>
-    <p class="note" style="margin-top:0.25rem"><a href="{{ url_for('landing') }}">← Back to NammaRetina home</a></p>
 
     <a href="{{ url_for('auth_google', next=next_url) }}" class="sso-btn" id="googleLoginBtn">
       <svg viewBox="0 0 24 24" width="20" height="20">

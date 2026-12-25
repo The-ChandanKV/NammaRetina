@@ -778,6 +778,17 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(self.client.get("/landing/../uploads/scan.png").status_code, 404)
         self.assertEqual(self.client.get("/static/landing/index.html").status_code, 404)
 
+    def test_retina_mark_is_shared_across_public_and_clinical_pages(self):
+        mark = "/landing/favicon.png"
+        with self.client.get(mark) as image:
+            self.assertEqual(image.status_code, 200)
+            self.assertEqual(image.mimetype, "image/png")
+        for path in ("/signin", "/privacy"):
+            self.assertIn(f'<img src="{mark}"', self.client.get(path).get_data(as_text=True))
+        self.login()
+        html = self.client.get("/scan").get_data(as_text=True)
+        self.assertEqual(html.count(f'<img src="{mark}"'), 2)  # sidebar and mobile header
+
     def test_descending_progression_and_ties(self):
         query = Mock()
         for method in ("select", "eq", "order", "range"):

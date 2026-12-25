@@ -1,0 +1,6 @@
+{% macro brand(destination) -%}
+<a href="{{ url_for(destination) }}" class="brand-logo">
+  <img src="{{ url_for('landing_assets', filename='favicon.png') }}" alt="" width="32" height="32">
+  <span>Namma<span class="accent">Retina</span></span>
+</a>
+{%- endmacro %}

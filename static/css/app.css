@@ -50,20 +50,16 @@ body.doctor-shell { display: block; }
   z-index: 40;
 }
 .sidebar-brand { padding: .35rem .55rem 1rem; }
-.sidebar-logo {
+.brand-logo {
   display: inline-flex; align-items: center; gap: .65rem;
-  font-weight: 800; font-size: 1.05rem; color: var(--text);
+  font-weight: 800; font-size: 1.05rem; color: var(--text); flex-shrink: 0;
 }
-.sidebar-logo:hover { text-decoration: none; }
-.sidebar-mark {
-  width: 32px; height: 32px; border-radius: 10px;
-  background: linear-gradient(135deg, var(--accent), #06B6D4);
-  box-shadow: 0 8px 18px -10px rgba(0,159,145,.7);
-  position: relative;
-}
-.sidebar-mark::after {
-  content: ''; position: absolute; inset: 9px;
-  border-radius: 50%; border: 2.5px solid #fff; background: transparent;
+.brand-logo:hover { text-decoration: none; }
+.auth-shell .brand-logo { margin-bottom: 1rem; }
+.topbar-mobile .brand-logo { gap: .4rem; font-size: .95rem; }
+.topbar-mobile .brand-logo img { width: 26px; height: 26px; }
+.mobile-username {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem;
 }
 .sidebar-user {
   display: flex; align-items: center; gap: .7rem;

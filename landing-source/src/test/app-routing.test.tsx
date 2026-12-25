@@ -19,5 +19,9 @@ describe("Flask landing integration", () => {
     expect(html).toContain('href="/signin"');
     expect(html).not.toContain('href="/login"');
     expect(html).toContain("NammaRetina");
+    for (const section of ["header", "footer"]) {
+      const region = html.split(`<${section}`)[1]?.split(`</${section}>`)[0];
+      expect(region).toContain(`src="${import.meta.env.BASE_URL}favicon.png"`);
+    }
   });
 });

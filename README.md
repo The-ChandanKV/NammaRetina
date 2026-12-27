@@ -1,3 +1,39 @@
+<div align="center">
+  <img src="assets/readme/hero.svg" alt="NammaRetina — See Beyond the Scan" width="100%">
+
+  **Explainable diabetic retinopathy screening research**
+
+  [Features](#features) · [Pipeline](#pipeline) · [Performance](#performance) · [Technology](#technology) · [Quick Start](#quick-start) · [Team](#team)
+</div>
+
+> **Research demonstration only.** A low predicted grade cannot exclude advanced disease. This project is not a validated clinical diagnostic tool.
+
+## Features
+
+![Project features](assets/readme/features.svg)
+
+## Pipeline
+
+![Screening pipeline](assets/readme/pipeline.svg)
+
+![Five severity grades](assets/readme/severity.svg)
+
+## Performance
+
+![Pinned model IDRiD benchmark](assets/readme/performance.svg)
+
+The pinned model achieved 48/103 exact classifications on IDRiD. Severe recall was 0/19 and proliferative recall was 4/13. See the [benchmark](evaluation_runs/idrid_litert_9e7afafd/metrics.json). Research candidate results must not be attributed to this deployed model.
+
+## Technology
+
+![Technology stack](assets/readme/stack.svg)
+
+## Team
+
+Chandan K V · Pranav R H · Jhenkar D · Jyothiradhitya P
+
+---
+
 # NammaRetina
 
 **Modular pipeline for diabetic retinopathy screening research**
@@ -413,3 +449,6 @@ See [measured results](training/results/cpu_metrics.json),
 - Frontend tests exercise the actual Flask SPA, with working lint and type checks. Patched development dependencies are locked, including a minimatch override for the known glob-expansion advisory. The build includes type checking.
 
 Audit checks use synthetic records and mocked services; the saved classifier is also smoke-tested with a synthetic image. They do not constitute a manual review of every live patient record or a new clinical accuracy evaluation. Existing experiment result files and model weights are preserved.
+
+
+![NammaRetina research disclaimer](assets/readme/footer.svg)

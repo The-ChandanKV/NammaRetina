@@ -119,7 +119,7 @@ def build_report_context(report: dict, patient: dict, reports: list[dict]) -> di
         classification = (f"The model classified this examination as {current['severity_label']} "
                           f"(grade {current['severity']}/4). This is a screening prediction.")
         score = (f"The recorded model confidence is {current['confidence_pct']:.1f}%. "
-                 "This score does not establish diagnostic certainty or overall model accuracy.")
+                 "This score applies only to this scan and cannot confirm the diagnosis.")
         if previous:
             comparison = (f"Compared with report #{previous['report_id']} ({previous['date']}), "
                           f"the recorded grade changed from {previous['severity']}/4 to "

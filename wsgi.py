@@ -28,6 +28,12 @@ if os.getenv("RENDER_SERVICE_ID") in REDIRECT_SERVICES:
     app = redirect_site()
 else:
     from pathlib import Path
+    import cv2
+    cv2.setNumThreads(1)
+
+    # Serving uses the calibrated decision rule. Historical explanations retain
+    # the verified checkpoint that produced that visit's grade.
+    os.environ.setdefault("RETINA_CLASSIFIER", "calibrated448")
 
     lite_path = os.getenv("MODEL_LITE_PATH")
     if lite_path and not Path(lite_path).is_file():

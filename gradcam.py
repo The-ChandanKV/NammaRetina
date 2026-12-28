@@ -30,7 +30,8 @@ def project_attention(heatmap, original):
         raise ValueError("Grad-CAM returned an invalid scalar map")
     x, y, width, height = retina_bounds(original)
     attention = np.zeros(original.shape[:2], dtype=np.float32)
-    attention[y:y + height, x:x + width] = cv2.resize(np.clip(heatmap, 0, 1), (width, height))
+    cv2.resize(np.clip(heatmap, 0, 1), (width, height),
+               dst=attention[y:y + height, x:x + width])
     return attention
 
 
@@ -85,11 +86,6 @@ def generate_gradcam(
     heatmap_filename = f"{img_stem}_gradcam.png"
     output_path = save_path / heatmap_filename
 
-    # Read the original image for overlay
-    original = cv2.imread(image_path)
-    if original is None:
-        raise FileNotFoundError(f"Cannot read image: {image_path}")
-
     if model is not None:
         try:
             heatmap = _compute_gradcam(model, image_path, predicted_class, layer_name)
@@ -100,14 +96,22 @@ def generate_gradcam(
         logger.info("No model available — Grad-CAM is unavailable.")
         return None
 
+    # Release the inference decode before loading the full-size overlay.
+    original = cv2.imread(image_path)
+    if original is None:
+        raise FileNotFoundError(f"Cannot read image: {image_path}")
     heatmap = project_attention(heatmap, original)
-    coloured_heatmap = _apply_colormap(heatmap, GRADCAM_COLORMAP)
-    overlay = np.empty_like(original)
+    # Blend in strips, reusing the decoded pixels. Keep a one-byte scalar map.
+    overlay = original
+    scalar = np.empty(heatmap.shape, dtype=np.uint8)
     for start in range(0, original.shape[0], 128):
         rows = slice(start, start + 128)
         alpha = .4 * heatmap[rows, :, None]
-        overlay[rows] = np.clip(original[rows] * (1 - alpha) + coloured_heatmap[rows] * alpha, 0, 255)
-    if not cv2.imwrite(str(attention_path_for_heatmap(output_path)), np.uint8(heatmap * 255)):
+        scalar[rows] = heatmap[rows] * 255
+        coloured = _apply_colormap(heatmap[rows], GRADCAM_COLORMAP)
+        overlay[rows] = np.clip(original[rows] * (1 - alpha) + coloured * alpha, 0, 255)
+    del heatmap
+    if not cv2.imwrite(str(attention_path_for_heatmap(output_path)), scalar):
         raise OSError("Could not save scalar Grad-CAM attention")
     if not cv2.imwrite(str(output_path), overlay):
         raise OSError("Could not save Grad-CAM overlay")
@@ -148,10 +152,11 @@ def _compute_gradcam(
     """
     # Preprocess the image
     from model_loader import inference_lock, preprocess_image
-    img_array = preprocess_image(image_path)
+    from research_model import ResearchModel
+    img_array = preprocess_image(image_path, model.input_shape[1] if isinstance(model, ResearchModel) else IMG_SIZE)
 
     from lite_model import LiteModel
-    if isinstance(model, LiteModel):
+    if isinstance(model, (LiteModel, ResearchModel)):
         with inference_lock:
             return model.attention(img_array, predicted_class, layer_name)
 

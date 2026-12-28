@@ -13,7 +13,8 @@ def save_scan(stream, destination):
             raise ValueError("Oversized image")
         if getattr(source, "n_frames", 1) != 1:
             raise ValueError("Expected a single image")
-        rgb = ImageOps.exif_transpose(source).convert("RGB")
+        ImageOps.exif_transpose(source, in_place=True)
+        rgb = source if source.mode == "RGB" else source.convert("RGB")
         rgb.info.clear()
         rgb.save(destination, format="PNG", compress_level=2)
 
@@ -50,7 +51,8 @@ def secondary_capture(path, patient, report):
     now = datetime.now()
     ds.ContentDate, ds.ContentTime = now.strftime("%Y%m%d"), now.strftime("%H%M%S")
     with Image.open(Path(path)) as source:
-        rgb = ImageOps.exif_transpose(source).convert("RGB")
+        ImageOps.exif_transpose(source, in_place=True)
+        rgb = source if source.mode == "RGB" else source.convert("RGB")
         ds.Columns, ds.Rows = rgb.size
         ds.SamplesPerPixel = 3
         ds.PhotometricInterpretation = "RGB"

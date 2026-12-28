@@ -26,9 +26,7 @@
       <dt>Samples</dt><dd>{{ evaluation.dataset.n }}</dd>
       <dt>Run</dt><dd>{{ evaluation.run_id or 'latest' }}</dd>
       <dt>Checkpoint</dt><dd>{{ evaluation.model.checkpoint or 'unspecified' }}</dd>
-      <dt>Source SHA-256</dt><dd style="overflow-wrap:anywhere">{{ evaluation.model.sha256 }}</dd>
-      <dt>Accuracy</dt><dd>{% if evaluation.five_class.accuracy is not none %}{{ '%.3f'|format(evaluation.five_class.accuracy) }}{% else %}—{% endif %}</dd>
-      <dt>Balanced accuracy</dt><dd>{% if evaluation.five_class.balanced_accuracy is not none %}{{ '%.3f'|format(evaluation.five_class.balanced_accuracy) }}{% else %}—{% endif %}</dd>
+      <dt>Artifact SHA-256</dt><dd style="overflow-wrap:anywhere">{{ evaluation.model.sha256 }}</dd>
       <dt>Macro F1</dt><dd>{% if evaluation.five_class.macro_f1 is not none %}{{ '%.3f'|format(evaluation.five_class.macro_f1) }}{% else %}—{% endif %}</dd>
       <dt>QWK</dt><dd>{% if evaluation.five_class.quadratic_weighted_kappa is not none %}{{ '%.3f'|format(evaluation.five_class.quadratic_weighted_kappa) }}{% else %}—{% endif %}</dd>
     </dl>
@@ -171,7 +169,7 @@
   <h3>Saved evaluation runs</h3>
   <ul style="margin:0;padding-left:1.1rem;font-size:.9rem">
     {% for run in runs %}
-    <li><code>{{ run.id }}</code>{% if run.metrics %} — n={{ run.metrics.dataset.n }}, acc={% if run.metrics.five_class.accuracy is not none %}{{ '%.3f'|format(run.metrics.five_class.accuracy) }}{% else %}—{% endif %}{% endif %}</li>
+    <li><code>{{ run.id }}</code> — {{ run.samples }} scans</li>
     {% endfor %}
   </ul>
 </div>

@@ -139,6 +139,7 @@ def evaluate_predictions(
     y_true,
     probabilities,
     *,
+    decision_grades=None,
     patient_ids=None,
     dataset_name: str = "unspecified",
     split_name: str = "test",
@@ -168,6 +169,12 @@ def evaluate_predictions(
         raise ValueError("y_true must be in 0..4")
 
     predicted = probabilities.argmax(axis=1)
+    if decision_grades is not None:
+        # A hierarchical classifier chooses a group before the final grade.
+        grades = np.asarray(decision_grades)
+        if grades.shape != y_true.shape or not np.isin(grades, range(5)).all():
+            raise ValueError("One integer decision grade per image is required")
+        predicted = grades.astype(int)
     precision_m, recall_m, f1_m, support = precision_recall_fscore_support(
         y_true, predicted, labels=range(5), average=None, zero_division=0
     )
@@ -241,7 +248,7 @@ def evaluate_predictions(
     severe["sensitivity_ci95"] = bootstrap_ci(pairs_sev, _sens_from_pairs, seed=seed + 2, patient_ids=patient_ids)
     severe["specificity_ci95"] = bootstrap_ci(pairs_sev, _spec_from_pairs, seed=seed + 3, patient_ids=patient_ids)
 
-    confidences = probabilities.max(axis=1)
+    confidences = probabilities[np.arange(len(predicted)), predicted]
     correct = (predicted == y_true).astype(int)
     calibration = {
         "brier_score_multiclass": float(np.mean(np.sum((np.eye(5)[y_true] - probabilities) ** 2, axis=1))),

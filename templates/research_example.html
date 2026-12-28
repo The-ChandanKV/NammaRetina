@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Retinal screening example{% endblock %}
+{% block head %}
+<style>
+.sample{max-width:810px;margin:2rem auto;padding:0 1rem;color:#17363c;font:1rem/1.6 system-ui,sans-serif}
+.sample h1{color:inherit;line-height:1.15;letter-spacing:-.035em;font-size:clamp(2rem,5vw,3rem);margin:.5em 0}
+.sample a{color:#006b61;text-underline-offset:.2em}
+.sample .action{display:inline-block;padding:.7rem 1.1rem;border:0;background:#006b61;color:white;font:600 .98rem system-ui;border-radius:6px;cursor:pointer;text-decoration:none}
+.sample details{border-top:1px solid #c9d9d6;padding:1rem 0}
+.sample summary{cursor:pointer;font-weight:600}
+.sample img{width:100%;object-fit:contain;max-height:490px;background:#081016;margin-top:.8rem}
+.sample small{display:block;color:#47606a;margin:1rem 0}
+.sample .notice{border-left:3px solid #b97a27;padding-left:1rem}
+</style>
+{% endblock %}
+{% block content %}
+<article class="sample">
+<a href="/">← NammaRetina</a> · Public example · IDRiD 006
+{% if status == 'complete' %}
+<h1>{{ label }} · Grade {{ grade }}/4</h1>
+<p class="notice">The reference grade for this public scan is severe (3/4). {% if grade != 3 %}The prediction missed the exact grade.{% endif %} Research use only. Review the image independently.</p>
+<a class="action" download="NammaRetina-example.pdf" href="data:application/pdf;base64,{{ pdf }}">Download PDF report</a>
+<small>Open a section to explore the scan.</small>
+{% for name,img,description in [
+('Original scan',photo,'The retinal photograph before highlighting.'),
+('Grad-CAM',heat,'Warm colors indicate a stronger response for this grade. The highlights cannot confirm lesions.'),
+('LIME',lime,'Teal regions support the grade. Red regions count against it. This estimate uses 40 masked views.'),
+('Simulation',sim,'An illustration of attention on this scan. It cannot forecast future damage.')] %}
+<details {% if loop.first %}open{% endif %}><summary>{{ name }}</summary><img alt="{{ name }}" src="data:image/{{ 'png' if name=='LIME' else 'jpeg' }};base64,{{ img }}"><p>{{ description }}</p></details>
+{% endfor %}
+{% elif status == 'running' %}
+<h1>Analyzing the scan</h1><progress aria-label="Analysis in progress"></progress>
+<p>Preparing the grade, explanations and PDF. This page will refresh automatically.</p>
+{% else %}
+<h1>Retinal screening example</h1>
+<p>Explore a public retinal photograph, its screening result and the visual explanations. This example creates no patient record.</p>
+{% if status == 'failed' %}<p role="alert">The example could not be completed. Please retry.</p>{% endif %}
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="action" type="submit">Analyze example</button></form>
+{% endif %}
+<small>Porwal et al. (2018) · <a href="https://doi.org/10.5281/zenodo.17219542">IDRiD</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Resized and shown with overlays.</small>
+</article>
+{% endblock %}
+{% block scripts %}{% if status == 'running' %}<script nonce="{{ csp_nonce }}">setTimeout(() => location.reload(), 8000)</script>{% endif %}{% endblock %}

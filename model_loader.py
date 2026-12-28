@@ -32,6 +32,24 @@ _last_failure = 0.0
 RETRY_DELAY_SECONDS = 30
 
 
+def calibrated_runtime():
+    return os.getenv("RETINA_CLASSIFIER") == "calibrated448"
+
+
+def report_model(digest):
+    """Use the recorded checkpoint for explanations. Never regrade an old visit."""
+    import config
+    if not calibrated_runtime():
+        return load_model() if not digest or digest == model_fingerprint() else None
+    from research_model import DIGEST
+    if digest == DIGEST:
+        return load_model()
+    if digest == config.PRODUCTION_MODEL_SHA256 and MODEL_LITE_PATH:
+        from lite_model import LiteModel
+        return LiteModel(MODEL_LITE_PATH, digest)
+    return None
+
+
 def file_sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -116,6 +134,17 @@ def _load_model_once():
     if _model_available is not None:
         return _model
 
+    if calibrated_runtime():
+        from research_model import ResearchModel, bundle
+        try:
+            _model = ResearchModel(bundle())
+            _model_sha256 = _model.source_sha256
+            _model_available = True
+        except Exception as exc:
+            logger.error("Calibrated classifier unavailable (%s)", type(exc).__name__)
+            _model, _model_sha256, _model_available = None, None, False
+        return _model
+
     if MODEL_LITE_PATH:
         try:
             from lite_model import LiteModel
@@ -190,17 +219,17 @@ def model_fingerprint():
     return _model_sha256
 
 
-def preprocess_image(image_path: str) -> np.ndarray:
+def preprocess_image(image_path: str, size=IMG_SIZE) -> np.ndarray:
     """Read and preprocess an image for model inference.
 
-    Returns a (1, IMG_SIZE, IMG_SIZE, 3) float32 array normalised to [-1, 1],
+    Returns a (1, size, size, 3) float32 array normalised to [-1, 1],
     matching the improved Colab training pipeline (img / 127.5 - 1.0).
     """
     img = cv2.imread(image_path)
     if img is None:
         raise FileNotFoundError(f"Cannot read image: {image_path}")
     from retinal_preprocessing import prepare_retina
-    img = prepare_retina(img, IMG_SIZE)
+    img = prepare_retina(img, size)
     img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     img = img.astype(np.float32) / 127.5 - 1.0
     return np.expand_dims(img, axis=0)
@@ -219,16 +248,22 @@ def predict_severity(image_path: str) -> dict:
     model = load_model()
 
     if model is not None:
-        img = preprocess_image(image_path)
+        from research_model import ResearchModel
+        calibrated = isinstance(model, ResearchModel)
+        img = preprocess_image(image_path, model.input_shape[1] if calibrated else IMG_SIZE)
         with inference_lock:
-            predictions = model(img, training=False)
+            if calibrated:
+                severity, predictions = model.classify(img[0])
+            else:
+                predictions = model(img, training=False)
         predictions = np.asarray(predictions)
         if predictions.shape != (1, NUM_CLASSES) or not np.all(np.isfinite(predictions)):
             raise ValueError("The model returned an invalid classification output.")
         if np.any(predictions < 0) or np.any(predictions > 1) or not np.isclose(predictions[0].sum(), 1, atol=0.01):
             raise ValueError("The model returned invalid class probabilities.")
         probabilities = predictions[0].tolist()
-        severity = int(np.argmax(probabilities))
+        if not calibrated:
+            severity = int(np.argmax(probabilities))
         confidence = float(probabilities[severity])
         return {
             "severity": severity,

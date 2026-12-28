@@ -71,6 +71,7 @@ from gradcam import generate_gradcam, attention_path_for_heatmap
 from lime_explainer import explain_with_loaded_model, load_lime_artifact, save_lime_artifact
 from llm_agent import explain_report
 from model_loader import load_model, predict_severity, model_fingerprint
+from model_loader import calibrated_runtime, report_model
 from progression_analysis import analyse_longitudinal_progression
 from report_generator import generate_pdf
 from reporting import build_report_context, normalize_report, pdf_filename, report_order
@@ -259,7 +260,7 @@ def ensure_simulation_for_report(report: dict, progression_rows: list | None,
         try:
             # Legacy RGB overlays do not contain recoverable scalar attention.
             # Recompute a genuine map with the loaded classifier before simulating.
-            model = load_model()
+            model = report_model(report.get("model_sha256")) if calibrated_runtime() else load_model()
             if model is None:
                 return None
             regenerated = generate_gradcam(model, image_local, int(report["severity"]), str(HEATMAP_DIR))
@@ -605,9 +606,8 @@ def index():
 _analysis_slot = BoundedSemaphore(1)
 
 
-from comparison_routes import register as register_comparisons
-register_comparisons(app, login_required, _analysis_slot, lambda rid: get_report(rid),
-                     lambda path, directory: resolve_artifact(path, directory), UPLOAD_DIR)
+from research_example import register as register_example
+register_example(app, _analysis_slot)
 
 
 def bounded_analysis(view):
@@ -937,7 +937,7 @@ def xai_explain(report_id: int):
         xai=xai,
         lime=lime_cached,
         lime_url=lime_url,
-        lime_samples=64 if os.getenv("RENDER") else 160,
+        lime_samples=(40 if calibrated_runtime() else 64) if os.getenv("RENDER") else 160,
         dr_classes=config.DR_CLASSES,
     )
 
@@ -972,7 +972,8 @@ def generate_lime(report_id: int):
     if not report["model_used"]:
         flash("No prediction is available to explain for this report.", "warning")
         return redirect(url_for("result", report_id=report_id))
-    if report.get("model_sha256") and report["model_sha256"] != model_fingerprint():
+    model = report_model(report.get("model_sha256"))
+    if model is None:
         flash("LIME requires the model that produced the recorded prediction.", "warning")
         return redirect(url_for("xai_explain", report_id=report_id))
     abs_image = resolve_artifact(report["image_path"], UPLOAD_DIR)
@@ -981,10 +982,12 @@ def generate_lime(report_id: int):
         return redirect(url_for("xai_explain", report_id=report_id))
     try:
         memory_limited = bool(os.getenv("RENDER"))
-        n_samples = int(request.form.get("n_samples") or (64 if memory_limited else 160))
-        n_samples = max(40, min(n_samples, 64 if memory_limited else 400))
+        cap = 40 if memory_limited and calibrated_runtime() else (64 if memory_limited else 400)
+        n_samples = int(request.form.get("n_samples") or (cap if memory_limited else 160))
+        n_samples = max(40, min(n_samples, cap))
         result = explain_with_loaded_model(
             abs_image,
+            model=model,
             target_class=int(report["severity"]),
             n_samples=n_samples,
             n_segments=25 if memory_limited else 36,
@@ -1010,17 +1013,22 @@ def generate_lime(report_id: int):
 @admin_required
 def evaluation_dashboard():
     """Administrator-only research evaluation dashboard (no patient PHI)."""
-    fingerprint = model_fingerprint() or config.MODEL_SHA256
+    from research_model import DIGEST
+    fingerprint = model_fingerprint() or (DIGEST if calibrated_runtime() else config.MODEL_SHA256)
     runs = []
+    evaluation = None
     for path in list_evaluation_runs():
         metrics = load_run(path)
         if metrics and fingerprint and metrics["model"].get("sha256") == fingerprint:
-            runs.append({"id": path.name, "metrics": dict(metrics, run_id=path.name)})
+            runs.append({"id": path.name, "samples": metrics["dataset"].get("n")})
+            if evaluation is None:
+                from evaluation_reports import dashboard_fields
+                evaluation = dashboard_fields(metrics, path.name)
         if len(runs) == 12:
             break
     return render_template(
         "evaluation.html",
-        evaluation=runs[0]["metrics"] if runs else None,
+        evaluation=evaluation,
         runs=runs,
     )
 

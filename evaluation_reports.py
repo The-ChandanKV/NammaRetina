@@ -10,6 +10,26 @@ DEFAULT_OUTPUT_ROOT = Path(__file__).resolve().parent / "evaluation_runs"
 LEGACY_METRICS = Path(__file__).resolve().parent / "training" / "results" / "cpu_metrics.json"
 
 
+def dashboard_fields(metrics: dict, run_id: str) -> dict:
+    """Only send the displayed diagnostics to the web template."""
+    allowed = {
+        "model": ("checkpoint", "sha256"),
+        "dataset": ("name", "split", "n", "class_names"),
+        "quality": ("flagged",),
+        "five_class": ("macro_f1", "quadratic_weighted_kappa", "confusion_matrix", "per_class"),
+        "referable_dr": ("definition", "sensitivity", "specificity", "roc_auc", "pr_auc",
+                         "sensitivity_ci95", "specificity_ci95"),
+        "severe_dr": ("definition", "sensitivity", "specificity", "note"),
+        "calibration": ("expected_calibration_error", "brier_score_multiclass", "note", "message"),
+        "external_validation": ("message", "note"),
+    }
+    data = {"run_id": run_id, "limitations": metrics.get("limitations", [])}
+    for section, fields in allowed.items():
+        if isinstance(metrics.get(section), dict):
+            data[section] = {key: metrics[section].get(key) for key in fields}
+    return data
+
+
 def list_evaluation_runs(output_root: Path | str = DEFAULT_OUTPUT_ROOT) -> list[Path]:
     root = Path(output_root)
     if not root.exists():

@@ -1,4 +1,4 @@
-"""Optional 448 px research classifier. No TensorFlow or shared model settings."""
+"""Calibrated retinal grading with two mirrored views of one scan."""
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ SIZE = 448
 
 def bundle():
     # Only the authenticated server can read the private artifact. Cache on
-    # ephemeral disk so the second interpreter can be released after each job.
+    # ephemeral disk. Verify the cached file again before deserializing it.
     from database import _get_sb
     path = Path(gettempdir()) / ("nr-" + DIGEST + ".npz")
     if not path.exists():
@@ -67,6 +67,9 @@ def calibrate(raw, params):
 
 
 class ResearchModel:
+    input_shape = (None, SIZE, SIZE, 3)
+    source_sha256 = DIGEST
+
     def __init__(self, path):
         with Path(path).open("rb") as f:
             if hashlib.file_digest(f,"sha256").hexdigest() != DIGEST:
@@ -101,7 +104,17 @@ class ResearchModel:
             raise ValueError("Nonfinite classifier outputs")
         return raw, (features, z, s, hidden, grades, gate)
 
-    def __call__(self, batch):
+    def classify(self, image):
+        raw, _ = self.forward(image)
+        grade, scores, _, _ = calibrate(raw, self.params)
+        return grade, scores[None]
+
+    def attention(self, batch, target_class, layer_name):
+        if layer_name != "top_conv":
+            raise ValueError("Expected top_conv")
+        return self.explain(batch[0], target_class)[2]
+
+    def __call__(self, batch, training=False):
         return np.stack([calibrate(self.forward(x)[0], self.params)[1] for x in batch])
 
     def explain(self, rgb, target=None):

@@ -76,7 +76,7 @@
         <details class="exam-reading">
           <summary>How was this estimate made? {{ icon('m6 9 6 6 6-6') }}</summary>
           <p>LIME tested {{ lime.n_samples }} versions of this scan{% if lime.n_segments %} using {{ lime.n_segments }} regions{% endif %}{% if lime.segmentation %} ({{ lime.segmentation }}){% endif %}. It fitted a simpler model to those scores.</p>
-          {% if lime.fidelity_r2 is number %}<p>Fit (R²) was {{ lime.fidelity_r2 }}. Closer to 1 means a closer match on these tests. This tells you how closely LIME followed the model. It cannot establish diagnostic accuracy.</p>{% endif %}
+          {% if lime.fidelity_r2 is number %}<p>Fit (R²) was {{ lime.fidelity_r2 }}. Values closer to 1 mean LIME followed the model more closely on this scan. This cannot confirm the diagnosis.</p>{% endif %}
         </details>
         {% else %}
         <form method="POST" action="{{ url_for('generate_lime', report_id=report.report_id) }}#lime">
@@ -93,7 +93,7 @@
   </div>
 
   {% call row('How did the other grades score?', 'M4 4v16h16M9 15v-4m5 4V5m5 10V8') %}
-    <p>The model scores five grades of diabetic retinopathy (DR). The highest score determines the predicted grade. These scores cannot tell you the chance of having DR.</p>
+    <p>The highlighted grade is the recorded prediction. The scores describe the model's response to this scan. They cannot tell you the chance of having DR.</p>
     {% for item in xai.prob_chart %}
     <div class="score {{ 'selected' if item.is_predicted }}">
       {{ item.label }}<span><i style="width:{{ item.prob }}%"></i></span>{{ item.prob }}%

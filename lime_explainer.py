@@ -240,18 +240,23 @@ def explain_image_lime(
 def explain_with_loaded_model(
     image_path: str,
     target_class: int,
+    *, model=None,
     **kwargs,
 ) -> dict:
     """Convenience wrapper using the singleton EfficientNetB0 classifier."""
     from model_loader import inference_lock, load_model
 
-    model = load_model()
+    if model is None:
+        model = load_model()
     if model is None:
         raise RuntimeError("Trained model is unavailable for LIME explanations")
 
     def predict_fn(batch: np.ndarray) -> np.ndarray:
         return np.asarray(model(batch, training=False))
 
+    from research_model import ResearchModel, SIZE
+    if isinstance(model, ResearchModel):
+        kwargs["image_size"] = SIZE
     with inference_lock:
         return explain_image_lime(image_path, predict_fn, target_class, **kwargs)
 

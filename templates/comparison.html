@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Compare models{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/result.css') }}">
+<style>
+.compare{max-width:1000px;margin:2rem auto;color:#18383c;font:1rem/1.55 system-ui,sans-serif}
+.compare h1{margin:.6em 0 .25em;letter-spacing:-.035em;font-size:clamp(1.7rem,4vw,2.7rem);color:inherit}
+.compare h2{font-size:1.25rem;letter-spacing:-.02em;color:inherit;margin:.5em 0}
+.compare .lede{max-width:70ch;margin:0 0 1.3rem}
+.compare a{color:#00695f;text-decoration:underline;text-underline-offset:4px}
+.compare .action{padding:.7rem 1.1rem;border:0;background:#006b61;color:white;font:600 .95rem system-ui;border-radius:6px;cursor:pointer;text-decoration:none;display:inline-block}
+.compare .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,3vw,38px);margin:.6rem 0 1.2rem}
+.compare figure{margin:0;min-width:0}
+.compare img{width:100%;object-fit:contain;background:#081016;aspect-ratio:1.45;display:block}
+.compare figcaption,.compare small,.compare .eyebrow{color:#486064;font-size:.88rem;display:block;margin:.4em 0}
+.compare .grades{padding:1rem 0;border-block:1px solid #c9d9d6}
+.compare strong{display:block;font-size:clamp(1.1rem,3vw,1.65rem);line-height:1.25;letter-spacing:-.025em}
+.compare .note{border-left:3px solid #ab6415;padding-left:1rem;margin:1rem 0}
+.compare details{border-top:1px solid #c9d9d6;padding:.8rem 0}
+.compare summary{cursor:pointer;font-weight:650;font-size:1.06rem}
+.compare .row2 .scan-key{margin-top:.5rem}
+.compare .gradcam-key i{flex:1;height:7px;border-radius:6px;background:linear-gradient(90deg,#000080,#0000ff 12.5%,#00ffff 37.5%,#ffff00 62.5%,#ff0000 87.5%,#800000)}
+.compare progress{accent-color:#006b61;width:min(26rem,100%)}
+</style>
+{% endblock %}
+{% block content %}
+<article class="exam compare">
+{% if report_id %}<a href="{{ url_for('result',report_id=report_id) }}">← Report #{{ report_id }}</a>
+{% else %}<a href="/">← NammaRetina</a> · Public research example{% endif %}
+<h1>One scan, two predictions</h1>
+{% if not report_id %}<p class="lede">IDRiD 006 has a reference grade of <b>severe (3/4)</b>. This example uses one fixed, public retinal photograph.</p>{% endif %}
+{% if status == 'complete' %}
+<div class="row2 grades">
+{% for r in results %}
+<div><span class="eyebrow">{{ r.title }} px</span><strong>{{ r.label }} · {{ r.grade }}/4</strong>
+{% if r.review %}<small>Flagged for additional review</small>{% endif %}</div>
+{% endfor %}
+</div>
+<p class="note">{% if results[0].grade != results[1].grade %}The models disagree. {% else %}Agreement does not confirm the grade. {% endif %}Both can miss advanced disease. Review the original scan independently.</p>
+<a class="action" download="NammaRetina-comparison-{{ report_id or 'example' }}.pdf" href="data:application/pdf;base64,{{ document }}">Download comparison PDF</a>
+<small>Two pages, one for each model. The original report is unchanged.</small>
+<details><summary>Original photograph</summary><img src="data:image/jpeg;base64,{{ original }}" alt="Original retinal photograph"></details>
+{% for label,help,key in [
+('Grad-CAM','Warm colors show where the image contributed more strongly to the selected grade. These areas do not confirm lesions.','gradcam'),
+('LIME','Teal regions support the selected grade. Red regions count against it. A low local fit makes the explanation less reliable.','lime'),
+('Simulation','An illustration of attention on this scan. It does not predict future damage or disease spread.','simulation')] %}
+{% set i = loop.index0 %}
+<details {% if i==0 %}open{% endif %}><summary>{{ label }}</summary><p>{{ help }}</p>
+<div class="row2">
+{% for r in results %}
+<figure><figcaption>{{ r.title }} · {{ r.label }}</figcaption>
+<img alt="{{ r.title }} {{ label }}" src="data:image/{{ 'jpeg' if i==0 else 'png' }};base64,{{ r.images[i] }}">
+{% if i==1 %}<small>Local fit R² {{ '%.2f'|format(r.fidelity) }} · 40 masks</small>
+{% else %}<div class="scan-key {{ key }}-key"><span>Lower</span><i aria-hidden="true"></i><span>Higher</span></div>{% endif %}
+</figure>
+{% endfor %}
+</div></details>
+{% endfor %}
+{% elif status == 'running' %}
+<h2>Analyzing the scan</h2><progress aria-label="Analysis in progress"></progress>
+<p>Both models are running, including 40 LIME samples per model. This can take several minutes. This page refreshes automatically.</p>
+{% else %}
+<p class="lede">Compare the original 224 px classifier with the experimental 448 px two-stage model. See Grad-CAM, LIME and an illustrative simulation for each. This takes a few minutes and creates no new visit.</p>
+{% if status == 'failed' %}<p role="alert">The full comparison was unavailable. No partial result was saved.</p>{% endif %}
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="action" type="submit">Run both models</button></form>
+{% endif %}
+<p class="note"><b>Research only.</b> On 103 IDRiD test images the original model missed 23 of 32 advanced cases. The two-stage model missed 4 of 32 and graded none of the 5 mild cases correctly. Its 66 exact matches (64.08%) followed calibration on IDRiD training images. This does not establish clinical accuracy.</p>
+{% if not report_id %}<small>Porwal et al. (2018) · <a href="https://doi.org/10.5281/zenodo.17219542">IDRiD</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Resized and shown with overlays.</small>{% endif %}
+</article>
+{% endblock %}
+{% block scripts %}{% if status == 'running' %}<script nonce="{{ csp_nonce }}">setTimeout(() => location.reload(), 8000)</script>{% endif %}{% endblock %}

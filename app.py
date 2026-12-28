@@ -605,6 +605,11 @@ def index():
 _analysis_slot = BoundedSemaphore(1)
 
 
+from comparison_routes import register as register_comparisons
+register_comparisons(app, login_required, _analysis_slot, lambda rid: get_report(rid),
+                     lambda path, directory: resolve_artifact(path, directory), UPLOAD_DIR)
+
+
 def bounded_analysis(view):
     @wraps(view)
     def wrapped(*args, **kwargs):

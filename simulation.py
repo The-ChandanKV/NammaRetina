@@ -70,6 +70,7 @@ def simulate_progression(
     gradcam_path: str,
     progression_history,
     random_seed: int | None = None,
+    *, output_dir=None,
 ) -> str:
     """Create a deterministic illustrative attention overlay.
 
@@ -151,7 +152,7 @@ def simulate_progression(
     draw.rectangle((0, height - bar_h, width, height), fill=(15, 23, 42, 180))
     draw.text((12, height - 22), ILLUSTRATIVE_CAPTION, fill=(248, 250, 252, 240), font=font)
 
-    output_dir = Path(config.SIMULATION_DIR)
+    output_dir = Path(output_dir or config.SIMULATION_DIR)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{image_file.stem}_simulation_v2.png"
     result_image.save(output_path)

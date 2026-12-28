@@ -166,7 +166,10 @@
           {% else %}<p>Simulation unavailable for this examination.</p>{% endif %}
         </div>
       </div>
-      {% if model_used and image_available %}<a class="exam-link" id="btn-xai" href="{{ url_for('xai_explain', report_id=report.report_id) }}">Explain AI decision {{ icon('next') }}</a>{% endif %}
+      {% if model_used and image_available %}
+      <a class="exam-link" id="btn-xai" href="{{ url_for('xai_explain', report_id=report.report_id) }}">Explain AI decision {{ icon('next') }}</a>
+      <a class="exam-link" style="margin-inline-start:1rem" href="{{ url_for('compare_report', report_id=report.report_id) }}">Compare both models {{ icon('next') }}</a>
+      {% endif %}
     </section>
 
     <details class="exam-row" id="report-supplemental" data-report-section="supplemental">

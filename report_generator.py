@@ -16,7 +16,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import CondPageBreak, Flowable, SimpleDocTemplate, Paragraph, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Flowable, KeepTogether, SimpleDocTemplate, Paragraph, Table, TableStyle
 
 from reporting import build_report_context, pdf_filename
 
@@ -153,11 +153,11 @@ def generate_pdf(
                               textColor=colors.HexColor("#008b80"), alignment=TA_CENTER))
     styles.add(ParagraphStyle("NRBody", parent=styles["BodyText"], fontSize=9,
                               leading=13, spaceAfter=7, splitLongWords=True))
-    styles.add(ParagraphStyle("NRSmall", parent=styles["NRBody"], fontSize=8, leading=11,
+    styles.add(ParagraphStyle("NRSmall", parent=styles["NRBody"], fontSize=8, leading=11, spaceAfter=3,
                               textColor=colors.HexColor("#526476")))
     styles.add(ParagraphStyle("NRHeading", parent=styles["Heading2"], fontSize=12,
-                              textColor=colors.HexColor("#008b80"), spaceBefore=13,
-                              spaceAfter=7, keepWithNext=True))
+                              textColor=colors.HexColor("#008b80"), spaceBefore=9,
+                              spaceAfter=5, keepWithNext=True))
 
     def text(value, small=False):
         value = "Not provided" if value is None or str(value).strip() == "" else str(value)
@@ -261,7 +261,8 @@ def generate_pdf(
         elements.append(text(review["note"]))
     else:
         elements.append(text("Unsigned screening report", True))
-    elements.append(text(context["disclaimer"], True))
+    # If a long history or narrative adds a page, keep the safety note intact.
+    elements.append(KeepTogether([text(context["disclaimer"], True)]))
 
     def footer(canvas, doc):
         canvas.saveState()
@@ -276,7 +277,7 @@ def generate_pdf(
     os.close(fd)
     try:
         doc = SimpleDocTemplate(temporary, pagesize=A4, leftMargin=20 * mm,
-                                rightMargin=20 * mm, topMargin=16 * mm, bottomMargin=20 * mm,
+                                rightMargin=20 * mm, topMargin=14 * mm, bottomMargin=17 * mm,
                                 title=f"NammaRetina Report {report_id}", author="NammaRetina",
                                 subject=f"Standardized screening report v{context['format_version']}")
         doc.build(elements, onFirstPage=footer, onLaterPages=footer)

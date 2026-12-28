@@ -104,6 +104,24 @@ class ReportingTests(unittest.TestCase):
                 self.assertNotIn(label, Path(missing).read_bytes())
             self.assertIn(b"Generate LIME", Path(missing).read_bytes())
 
+    def test_standard_first_visit_fits_two_pages_including_disclaimer(self):
+        from llm_agent import _fallback_explanation
+        from treatment import get_treatment_recommendation
+        with tempfile.TemporaryDirectory() as tmp:
+            scan = Path(tmp) / "scan.png"
+            Image.new("RGB", (300, 180), "black").save(scan)
+            for grade in range(5):
+                with self.subTest(grade=grade):
+                    report = dict(self.report, severity=grade, model_sha256="a" * 64,
+                                  recommendation=get_treatment_recommendation(grade),
+                                  llm_summary=_fallback_explanation(grade, .85, "Initial"))
+                    context = build_report_context(report, self.patient, [report])
+                    pdf = generate_pdf(7, self.patient, grade, "", .85, "", "",
+                                       image_path=str(scan), heatmap_path=str(scan),
+                                       simulation_path=str(scan), lime_png=scan.read_bytes(),
+                                       output_dir=tmp, report_context=context)
+                    self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", Path(pdf).read_bytes())), 2)
+
     def test_failed_rebuild_keeps_previous_complete_pdf(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / pdf_filename(7)

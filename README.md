@@ -327,7 +327,7 @@ later reports on the same day, and ignore records without a valid prediction. Pa
 and directory status use the same report-derived history instead of a potentially stale
 Progression row. Stored AI prose is supplementary; the main interpretation uses recorded fields.
 
-PDF format v6 stores `report_<id>_v6.pdf` locally and under `reports/pdfs/` in Storage.
+PDF format v7 stores `report_<id>_v7.pdf` locally and under `reports/pdfs/` in Storage.
 The filename includes the patient revision when available and the digest of any saved LIME
 overlay. Generating LIME therefore refreshes the next unsigned download. PDF export never
 runs LIME. Existing signed versions retain their original bytes.

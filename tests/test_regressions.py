@@ -416,7 +416,7 @@ class RegressionTests(unittest.TestCase):
         self.patch(web, "restore_lime", return_value=None)
         self.patch(web, "get_report", return_value=self.report)
         def download(storage, destination):
-            self.assertEqual(storage, "reports/pdfs/report_7_v6.pdf")
+            self.assertEqual(storage, "reports/pdfs/report_7_v7.pdf")
             Path(destination).write_bytes(b"%PDF-offline-test")
             return str(destination)
         self.patch(web, "download_storage_file", side_effect=download)
@@ -448,7 +448,7 @@ class RegressionTests(unittest.TestCase):
         upload = self.patch(web, "upload_file")
         response = self.client.post("/report/7/regenerate", data={"csrf_token": "test-csrf"})
         self.assertEqual(response.location, "/result/7")
-        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v6.pdf")
+        upload.assert_called_once_with(pdf, "reports", "pdfs/report_7_v7.pdf")
 
     def test_missing_pdf_is_rebuilt_on_download(self):
         self.login()
@@ -465,7 +465,7 @@ class RegressionTests(unittest.TestCase):
         response = self.client.get("/download/7")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, b"%PDF-rebuilt")
-        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v6.pdf")
+        upload.assert_called_once_with(str(pdf), "reports", "pdfs/report_7_v7.pdf")
         response.close()
 
     def test_legacy_placeholder_pdf_and_xai_are_blocked(self):
@@ -647,7 +647,7 @@ class RegressionTests(unittest.TestCase):
         with self.client.get("/download/7") as response:
             self.assertEqual(response.status_code, 200)
             initial = response.data
-        self.assertEqual(upload.call_args.args[2], "pdfs/report_7_v6_r3.pdf")
+        self.assertEqual(upload.call_args.args[2], "pdfs/report_7_v7_r3.pdf")
         overlay = web.REPORT_DIR / "lime_7.png"
         for colour in ("teal", "red"):
             Image.new("RGB", (224, 224), colour).save(overlay)

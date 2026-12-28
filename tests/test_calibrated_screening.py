@@ -62,6 +62,10 @@ class CalibratedScreeningTests(unittest.TestCase):
             s.update(member,csrf_token="csrf")
         with patch.object(database,"active_member",return_value=member), patch.object(web,"model_fingerprint",return_value=DIGEST):
             page = client.get("/evaluation")
+            scan = client.get("/scan")
+        self.assertEqual(scan.status_code,200)
+        self.assertNotIn(b"correctly graded",scan.data)
+        self.assertIn(b"A low grade cannot rule out advanced disease",scan.data)
         self.assertEqual(page.status_code,200)
         self.assertNotIn(b"accuracy",page.data.lower())
         self.assertNotIn(b"64.08%",page.data)
